@@ -1,0 +1,74 @@
+"""Assemble an unsigned device IPA with the owner's local game data."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import plistlib
+import re
+import struct
+import zipfile
+
+APP = "Payload/Seven.app/"
+ROOT = Path(__file__).resolve().parent
+
+
+def required():
+    items = re.findall(r'@"([^"]+)": @\((\d+)ULL\)', (ROOT / 'ios/main.m').read_text())
+    if len(items) != 26:
+        raise ValueError("Unexpected game manifest")
+    return {name: int(size) for name, size in items}
+
+
+def pack_data(data, partial):
+    manifest = required()
+    for name, size in manifest.items():
+        source = data / name
+        if not source.is_file() or source.stat().st_size != size:
+            raise ValueError(f"Missing or mismatched file: {source}")
+    with zipfile.ZipFile(partial, 'x', zipfile.ZIP_DEFLATED, compresslevel=1) as out:
+        for name in manifest:
+            print(name, flush=True)
+            out.write(data / name, APP + 'data/' + name)
+
+
+def finish(code, partial, destination):
+    expected = {APP+'data/'+name: size for name, size in required().items()}
+    with zipfile.ZipFile(code) as z, zipfile.ZipFile(partial, 'a') as out:
+        if {i.filename: i.file_size for i in out.infolist()} != expected:
+            raise ValueError("Incomplete data staging file")
+        info = plistlib.loads(z.read(APP+'Info.plist'))
+        exe = z.read(APP+info['CFBundleExecutable'])
+        if struct.unpack_from('<II', exe) != (0xfeedfacf, 0x100000c):
+            raise ValueError("Expected arm64 Mach-O")
+        for name in [b'_ppu_run', b'_seven_start', b'_ppu_recomp_register', b'_rr7_spu_register_all']:
+            if name not in exe:
+                raise ValueError(f"Game code missing: {name!r}")
+        for item in z.infolist():
+            if item.is_dir():
+                continue
+            if not item.filename.startswith(APP) or '..' in Path(item.filename).parts or item.filename in expected:
+                raise ValueError(item.filename)
+            out.writestr(item, z.read(item))
+    with zipfile.ZipFile(partial) as check:
+        bad = check.testzip()
+        if bad:
+            raise ValueError(f'CRC failed: {bad}')
+        if not check.getinfo(APP+'Seven').external_attr >> 16 & 0o111:
+            raise ValueError('Executable mode missing')
+    with partial.open('rb') as f:
+        digest = hashlib.file_digest(f, 'sha256').hexdigest()
+    os.replace(partial, destination)
+    print(destination, destination.stat().st_size, digest)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('code', type=Path)
+    parser.add_argument('data', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    if args.output.exists():
+        raise FileExistsError(args.output)
+    temp = args.output.with_suffix('.ipa.partial')
+    pack_data(args.data, temp)
+    finish(args.code, temp, args.output)

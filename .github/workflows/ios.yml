@@ -14,6 +14,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: build/media
+          key: seven-ffmpeg-bf1b838f-${{ hashFiles('ios/media.sh') }}
       - name: Build and validate arm64
         run: bash ios/build.sh
       - name: Publish unsigned runtime

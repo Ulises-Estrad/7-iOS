@@ -34,6 +34,9 @@ s = s.replace('int main(int argc, char** argv)', '''extern "C" void rr7_register
 extern "C" void rr7_register_hle_overrides();
 extern "C" void rr7_register_pamf_overrides();
 extern "C" void rr7_register_dmux_overrides();
+extern "C" void rr7_register_vdec_overrides();
+extern "C" void rr7_register_adec_overrides();
+extern "C" void rr7_register_atrac_overrides();
 extern "C" void vm_write_bytes(uint64_t addr, const void *source, uint32_t length) {
     uint32_t offset = static_cast<uint32_t>(addr);
     if (offset < ppu_vm_size && length <= ppu_vm_size - offset)
@@ -44,5 +47,28 @@ s = s.replace('    lv2_init_syscalls();', '''    rr7_register_hle_overrides();
     rr7_register_font_overrides();
     rr7_register_pamf_overrides();
     rr7_register_dmux_overrides();
+    rr7_register_vdec_overrides();
+    rr7_register_adec_overrides();
+    rr7_register_atrac_overrides();
     lv2_init_syscalls();''')
-Path('boot.cpp').write_text(s)
+s = s.replace('    vm_base = (uint8_t*)calloc(1, 0xE0000000u);', """    void *mapping = mmap(nullptr, 0xE0000000ULL, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANON, -1, 0);
+    vm_base = mapping == MAP_FAILED ? nullptr : static_cast<uint8_t*>(mapping);""")
+Path('boot.cpp').write_text('#include <sys/mman.h>\n' + s)
+
+for kind in ['adec', 'vdec', 'atrac']:
+    name = kind + '_overrides.cpp'
+    Path(name).write_text((host / name).read_text())
+ff = (host/'ffmpeg9_runtime.h').read_text()
+ff = ff.replace('name=nullptr;', 'name=&::name;')
+start = ff.index('    void load()')
+end = ff.index('inline Api& api()')
+ff = ff[:start] + '''    void load() {
+        ready = avcodec_version() == LIBAVCODEC_VERSION_INT &&
+                avutil_version() == LIBAVUTIL_VERSION_INT &&
+                swscale_version() == LIBSWSCALE_VERSION_INT;
+        error = ready ? nullptr : "FFmpeg version mismatch";
+    }
+};
+''' + ff[end:]
+Path('ffmpeg9_runtime.h').write_text(ff)

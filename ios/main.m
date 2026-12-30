@@ -2,8 +2,10 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <Metal/Metal.h>
 
-#include <pthread.h>
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
 #include <unistd.h>
+extern unsigned ppu_boot_frames_presented(void);
 extern int seven_start(int argc, char **argv);
 
 @interface Screen : UIView
@@ -95,8 +97,12 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     setenv("RR7_FONT_DIR", [data stringByAppendingPathComponent:@"dev_flash/data/font"].fileSystemRepresentation, 1);
     setenv("PS3_HDD0_ROOT", hdd.fileSystemRepresentation, 1);
     setenv("GCM_FIFO_STRICT", "1", 1);
+    SDL_SetMainReady();
+    if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) < 0) {
+        NSLog(@"SDL initialization: %s", SDL_GetError());
+    }
     self.ready = YES;
-    self.status.hidden = YES;
+    self.status.text = @"Starting Ridge Racer 7…";
     NSThread *game = [[NSThread alloc] initWithBlock:^{
         @autoreleasepool {
             NSString *elf = [data stringByAppendingPathComponent:@"EBOOT.elf"];
@@ -110,6 +116,12 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     }];
     game.stackSize = 8 * 1024 * 1024;
     [game start];
+    [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
+        if (ppu_boot_frames_presented()) {
+            self.status.hidden = YES;
+            [timer invalidate];
+        }
+    }];
 }
 @end
 

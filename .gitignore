@@ -5,3 +5,5 @@
 *.p12
 /data/
 /userdata/
+*.ipa.partial
+__pycache__/

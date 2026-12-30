@@ -28,4 +28,7 @@ target_compile_options(Seven PRIVATE -ffp-contract=off)
 target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${SDK}/libs/video"
     "${SDK}/runtime/ppu" "${SDK}/runtime/spu" "${SDK}/runtime/memory"
     "${SDK}/runtime/syscalls" "${SDK}/runtime/platform")
-target_link_libraries(Seven PRIVATE ps3recomp_runtime "-framework UIKit" "-framework Metal" "-framework QuartzCore")
+target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework UIKit" "-framework Metal" "-framework QuartzCore")
+target_sources(Seven PRIVATE "${GUEST}/adec_overrides.cpp" "${GUEST}/vdec_overrides.cpp" "${GUEST}/atrac_overrides.cpp")
+target_include_directories(Seven PRIVATE "${GUEST}/media/include")
+target_link_libraries(Seven PRIVATE "${GUEST}/media/lib/libavcodec.a" "${GUEST}/media/lib/libswscale.a" "${GUEST}/media/lib/libavutil.a")

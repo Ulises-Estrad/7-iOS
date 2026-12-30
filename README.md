@@ -18,10 +18,12 @@ The Windows release uses the existing texture-restart1216 executable. The record
 
 Retail files, firmware, custom music, personal saves and driver caches are local inputs. The Windows package preserves the compiled runtime. The iOS work requires a separate ARM64 build.
 
-## iOS device runtime
+## iPhone
 
-The unsigned IPA is a development test for iOS 16+ arm64. It initializes the SDK Metal backend on a UIKit layer and checks local file sizes on activation. It requires local signing. Place your files under Documents/data in the same tree as Windows using Files. The build reports missing inputs and the GPU name. No race can start with this runtime alone.
+Download the 7-iOS-code.ipa release and run the local packager from this checkout with Python 3.11 or newer. The final IPA needs about 7 GB of free disk space in addition to your data. Keep the original data on disk. Supply the directory containing EBOOT.elf, PS3_GAME and dev_flash.
 
-The missing component is the statically linked game module. The Windows executable uses x64 machine code, Direct3D 12, Win32 audio and DLLs. To reach playable iOS, provide an ARM64 implementation of seven_start, link the locally generated workloads, adapt the media and input paths, and validate guest memory allocation and Metal shader rendering on hardware. The current workflow cannot produce the game module from the Windows ZIP.
+    python package.py 7-iOS-code.ipa "/path/to/data" Seven.ipa
 
-Run `bash ios/build.sh` from a clean checkout with Xcode and CMake on macOS, or run the iOS runtime workflow. It uses pinned ps3recomp and SDL2 sources. It validates the Mach-O device platform, Metal entry point and ZIP before publishing. The iPhone runtime has no measured course performance.
+The output includes the local assets and requires signing for your device. Use a paired game controller. Progress is stored in the app Documents directory. Deployment target is iOS 16 or later. This is an experimental port. Device boot, gameplay, audio and frame rate still require hardware validation.
+
+To rebuild the code package run bash ios/build.sh on a Mac with Xcode, CMake and Python. The workflow compiles generated PPU and SPU sources, the ps3recomp SDK, SDL and FFmpeg. The generated workloads are included in ios/workloads.tar.gz. FFmpeg is built from the pinned upstream revision in ios/build.sh with the configuration in ios/media.sh. Rebuild with your modified checkout to relink the decoder libraries.
