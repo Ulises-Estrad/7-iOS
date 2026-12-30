@@ -62,6 +62,14 @@ def replace_once(text, old, new):
 s = replace_once(s, 'int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);',
                  'int rsx_ok = 1;')
 s = replace_once(s, '            cellGcmTickVBlank();', '            SevenTick();\n            cellGcmTickVBlank();')
+s = replace_once(s, '    ppu_guest_call(opd, a0, a1, a2, a3, a4, a5, a6, a7);',
+                 '''    static std::atomic_uint count{0};
+    const unsigned n = count.fetch_add(1, std::memory_order_relaxed);
+    if (n < 4) SevenLog("graphics callback %u OPD=0x%08X", n, opd);
+    ppu_guest_call(opd, a0, a1, a2, a3, a4, a5, a6, a7);''')
+# Ticks only set pending bits. RR7 blocks on a vblank semaphore before
+# another HLE call can deliver the interrupt.
+s = replace_once(s, '            cellGcmTickFlip();', '            cellGcmTickFlip();\n            ppu_gcm_pump();')
 s = replace_once(s, """ else if (fc == 0) {
                 rsx_backend_present();
             }""", '')
@@ -79,9 +87,11 @@ s = replace_once(s, '    CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL,
     }
     SevenLog("dispatching entry 0x%08X", entry);""")
 Path('boot.cpp').write_text("""#include <sys/mman.h>
+#include <atomic>
 extern "C" void SevenLog(const char *, ...);
 extern "C" int SevenInitMetal(void);
 extern "C" void SevenTick(void);
+extern "C" void ppu_gcm_pump(void);
 extern "C" void cellGame_init_from_paramsfo(const char *);
 """ + s)
 

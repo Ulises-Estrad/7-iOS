@@ -49,3 +49,70 @@ present = 'if (drawable) [cb presentDrawable:drawable];'
 if present in source:
     assert source.count(present) == 2
     m.write_text(source.replace(present, 'if (drawable) { [cb presentDrawable:drawable]; SevenDrawable(); }'))
+
+# Install the POSIX implementation in the pinned SDK build tree.
+sem = Path('sdk/runtime/syscalls/sys_semaphore.c')
+threads = 'sdk/runtime/syscalls/sys_ppu_thread.c'
+sem.with_name('SevenSemaphore.h').write_bytes((Path(__file__).parent/'SevenSemaphore.h').read_bytes())
+if 'seven_thread_priority(' not in Path(threads).read_text():
+    with open(threads, 'a') as out:
+        out.write("""
+int32_t seven_thread_priority(uint64_t id) {
+    table_lock();
+    ppu_thread_info *thread = find_thread(id);
+    int32_t priority = thread ? thread->priority : 1000;
+    table_unlock();
+    return priority;
+}
+""")
+source = sem.read_text()
+if '#include "SevenSemaphore.h"' not in source:
+    def insert_before(marker, body):
+        if source.count(marker) != 1:
+            raise ValueError(marker)
+        return source.replace(marker, body + marker)
+
+    source = insert_before('static void write_be32',
+                  '#include "SevenSemaphore.h"\nextern int32_t seven_thread_priority(uint64_t);\n')
+    source = insert_before('    pthread_cond_destroy(&s->cv);',
+                  """    pthread_mutex_lock(&s->mtx);
+    int busy = s->waiters;
+    pthread_mutex_unlock(&s->mtx);
+    if (busy) {
+        sem_table_unlock();
+        return (int32_t)CELL_EBUSY;
+    }
+""")
+    for fn, body in {
+        'wait_impl': """int64_t result = seven_wait_locked(s, timeout_us, priority);""",
+        'trywait': """int64_t result = (int32_t)CELL_EBUSY;
+    if (s->value > 0) { --s->value; result = CELL_OK; }""",
+        'post': """int64_t result = seven_post_locked(s, count);""",
+        'get_value': """int32_t val = s->value;
+    pthread_mutex_unlock(&s->mtx);
+    if (out_addr) write_be32(out_addr, (uint32_t)val);
+    return CELL_OK;"""
+    }.items():
+        marker = 'int64_t sys_semaphore_' + fn + '(ppu_context* ctx)\n{'
+        left = source.index(marker)
+        right = source.index('\n}', left)
+        method = source[left:right]
+        method = method[:method.index('    sys_semaphore_info* s = &g_sys_semaphores[sem_id - 1];')]
+        if fn == 'wait_impl':
+            method += '    int32_t priority = seven_thread_priority(ctx->thread_id);\n'
+        method += """    sys_semaphore_info *s = seven_lock_sem(sem_id);
+    if (!s) return (int32_t)CELL_ESRCH;
+    """ + body
+        if fn in ('wait_impl', 'post'):
+            method += f"""
+    if (sem_id <= 7 && ctx->thread_id == 1) {{
+        static unsigned logged;
+        if (logged < 12) {{
+            ++logged;
+            fprintf(stderr, "[startup] main {fn} sem=%u result=%lld\\n", sem_id, (long long)result);
+        }}
+    }}"""
+        if fn != 'get_value':
+            method += '\n    pthread_mutex_unlock(&s->mtx);\n    return result;'
+        source = source[:left] + method + source[right:]
+    sem.write_text(source)

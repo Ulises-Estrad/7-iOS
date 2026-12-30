@@ -16,6 +16,8 @@ fetch FFmpeg https://github.com/FFmpeg/FFmpeg.git bf1b838f2ab88b4f8fd83443325c78
 if [ ! -f media/lib/libavcodec.a ]; then
   bash ../ios/media.sh
 fi
+clang -O2 -pthread ../ios/test_semaphore.c -o test_semaphore
+./test_semaphore
 python3 ../ios/prepare.py
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I. -fobjc-arc -fsyntax-only ../ios/Controller.m ../ios/Diagnostics.m
 python3 ../ios/guest.py
