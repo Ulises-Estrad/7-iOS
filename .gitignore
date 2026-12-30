@@ -1,0 +1,7 @@
+/build/
+*.ipa
+*.zip
+*.mobileprovision
+*.p12
+/data/
+/userdata/
