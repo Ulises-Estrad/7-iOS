@@ -14,7 +14,7 @@ fetch sdk https://github.com/sp00nznet/ps3recomp.git a679051ef304555291de2eb3ec8
 fetch SDL https://github.com/libsdl-org/SDL.git 98d1f3a45aae568ccd6ed5fec179330f47d4d356
 python3 ../ios/prepare.py
 cmake -S ../ios -B device -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
-cmake --build device --target Seven -j 3
+cmake --build device --target Seven -j 4 -- -k
 mkdir -p Payload
 cp -R device/Seven.app Payload/
 app=Payload/Seven.app
@@ -28,4 +28,5 @@ ditto -c -k --norsrc Payload ../7-iOS-runtime.ipa
 cd ..
 unzip -tq 7-iOS-runtime.ipa
 shasum -a 256 7-iOS-runtime.ipa > ios.sha256
+
 

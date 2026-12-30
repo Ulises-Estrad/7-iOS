@@ -23,3 +23,9 @@ patch(metal, 's_headless = 1;\n        rc = create_offscreen();', '''extern CAMe
         }
         rc = s_headless ? create_offscreen() : 0;''')
 patch('sdk/CMakeLists.txt', '-msse4.1', '# ARM64 uses the portable path')
+
+compat = 'sdk/runtime/platform/win32_compat.c'
+patch(compat, '#  include <mach/mach_vm.h>', '#  include <mach/vm_map.h>')
+patch(compat, 'mach_vm_address_t a = (mach_vm_address_t)addr;', 'vm_address_t a = (vm_address_t)addr;')
+patch(compat, 'mach_vm_size_t    sz', 'vm_size_t         sz')
+patch(compat, 'mach_vm_region(mach_task_self()', 'vm_region_64(mach_task_self()')
