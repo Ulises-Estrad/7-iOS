@@ -31,6 +31,20 @@ def pack_data(data, partial):
             out.write(data / name, APP + 'data/' + name)
 
 
+def add_icons(out, info):
+    # The code-only build can be repackaged with the selected art on Windows.
+    common = ['AppIcon20x20', 'AppIcon29x29', 'AppIcon40x40']
+    for suffix, sizes in [('', ['AppIcon60x60']), ('~ipad', ['AppIcon76x76', 'AppIcon83.5x83.5'])]:
+        info['CFBundleIcons' + suffix] = {
+            'CFBundlePrimaryIcon': {'CFBundleIconFiles': common + sizes}
+        }
+    files = [name + scale + '.png' for name in common + ['AppIcon60x60'] for scale in ('@2x', '@3x')]
+    files.extend(['AppIcon76x76~ipad.png', 'AppIcon76x76@2x~ipad.png', 'AppIcon83.5x83.5@2x~ipad.png'])
+    for name in files:
+        out.write(ROOT / 'icons' / name, APP + name, compress_type=zipfile.ZIP_STORED)
+    out.writestr(APP + 'Info.plist', plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+
+
 def finish(code, partial, destination):
     expected = {APP+'data/'+name: size for name, size in required().items()}
     with zipfile.ZipFile(code) as z, zipfile.ZipFile(partial, 'a') as out:
@@ -43,8 +57,9 @@ def finish(code, partial, destination):
         for name in [b'_ppu_run', b'_seven_start', b'_ppu_recomp_register', b'_rr7_spu_register_all']:
             if name not in exe:
                 raise ValueError(f"Game code missing: {name!r}")
+        add_icons(out, info)
         for item in z.infolist():
-            if item.is_dir():
+            if item.is_dir() or item.filename == APP+'Info.plist':
                 continue
             if not item.filename.startswith(APP) or '..' in Path(item.filename).parts or item.filename in expected:
                 raise ValueError(item.filename)
