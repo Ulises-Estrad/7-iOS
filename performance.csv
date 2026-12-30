@@ -1,0 +1,45 @@
+run,course,full_fps,seconds_measured,seconds_below_59,gaps_over_two_frames,max_ms
+texture-restart1216,Aviator Loop,59.78,100,6,7,86.356
+texture-restart1216,Harborline 765,59.81,144,6,1,40.898
+texture-restart1216,Lakeshore Drive,59.78,116,5,2,34.428
+texture-restart1216,Rave City Riverfront,59.8,234,5,10,123.017
+texture-restart1216,Industrial Drive,59.83,194,10,10,45.082
+texture-restart1216,Lost Ruins,59.93,166,3,1,47.271
+texture-restart1216,Old Central,59.9,196,8,4,73.457
+texture-restart1216,Highland Cliffs,59.75,217,13,5,39.0
+texture-restart1216,Seacrest District,59.6,137,15,3,38.851
+texture-restart1216,Mist Falls,59.87,196,5,0,32.933
+texture-restart1216,Shadow Caves,59.86,157,6,3,87.682
+texture-restart1216,Laketop Parkway,59.56,162,23,3,63.511
+texture-restart1216,Surfside Resort,59.8,121,9,4,43.687
+texture-restart1216,Southbay Docks,59.84,196,11,4,59.523
+texture-restart1216,Island Circle,59.7,149,14,4,50.843
+texture-restart1216,Bayside Freeway,59.97,222,1,0,31.926
+texture-restart1216,Airport Lap,59.82,198,10,1,43.81
+texture-restart1216,Downtown Rave City,59.94,220,2,0,33.154
+texture-restart1216,Crossbay Tunnel,59.88,242,9,4,46.892
+texture-restart1216,Sunset Heights,59.57,153,17,9,45.27
+texture-restart1216,Midtown Parkway,59.86,184,6,4,46.333
+texture-restart1216,Seaside Route 765,59.96,142,3,1,47.249
+current-host1226,Aviator Loop,59.84,100,4,5,63.513
+current-host1226,Harborline 765,58.94,144,17,47,108.102
+current-host1226,Lakeshore Drive,59.41,116,12,9,140.305
+current-host1226,Rave City Riverfront,58.59,234,31,57,311.666
+current-host1226,Industrial Drive,55.37,194,103,141,183.781
+current-host1226,Lost Ruins,59.58,166,12,16,64.298
+current-host1226,Old Central,59.8,196,10,6,57.6
+current-host1226,Highland Cliffs,59.74,217,18,9,76.723
+current-host1226,Seacrest District,59.68,137,13,6,47.375
+current-host1226,Mist Falls,59.73,196,12,10,56.895
+current-host1226,Shadow Caves,59.88,157,7,4,40.273
+current-host1226,Laketop Parkway,59.73,162,10,6,85.365
+current-host1226,Surfside Resort,59.76,121,7,5,52.535
+current-host1226,Southbay Docks,59.74,196,15,5,60.944
+current-host1226,Island Circle,59.83,149,7,1,35.303
+current-host1226,Bayside Freeway,59.87,222,7,10,49.244
+current-host1226,Airport Lap,59.6,198,17,11,59.925
+current-host1226,Downtown Rave City,59.88,220,7,2,37.844
+current-host1226,Crossbay Tunnel,59.86,242,10,9,45.213
+current-host1226,Sunset Heights,59.83,153,8,6,45.117
+current-host1226,Midtown Parkway,59.91,184,5,1,33.401
+current-host1226,Seaside Route 765,59.94,142,1,1,35.488
