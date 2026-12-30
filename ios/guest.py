@@ -54,7 +54,43 @@ s = s.replace('    lv2_init_syscalls();', '''    rr7_register_hle_overrides();
 s = s.replace('    vm_base = (uint8_t*)calloc(1, 0xE0000000u);', """    void *mapping = mmap(nullptr, 0xE0000000ULL, PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANON, -1, 0);
     vm_base = mapping == MAP_FAILED ? nullptr : static_cast<uint8_t*>(mapping);""")
-Path('boot.cpp').write_text('#include <sys/mman.h>\n' + s)
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(old)
+    return text.replace(old, new)
+
+s = replace_once(s, 'int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);',
+                 'int rsx_ok = 1;')
+s = replace_once(s, '            cellGcmTickVBlank();', '            SevenTick();\n            cellGcmTickVBlank();')
+s = replace_once(s, """ else if (fc == 0) {
+                rsx_backend_present();
+            }""", '')
+s = replace_once(s, '    uint32_t entry = ppu_load_elf', '    SevenLog("guest memory ready");\n    uint32_t entry = ppu_load_elf')
+s = replace_once(s, '    derive_vfs_root(argv[1]);', """    derive_vfs_root(argv[1]);
+    char path[1024];
+    snprintf(path, sizeof path, "%s/PS3_GAME/PARAM.SFO", ppu_vfs_root);
+    cellGame_init_from_paramsfo(path);
+    SevenLog("ELF ready, registering guest functions");""")
+s = replace_once(s, '    CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL);',
+                 """    if (SevenInitMetal() != 0) return 3;
+    if (!CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL)) {
+        SevenLog("frame clock creation failed");
+        return 4;
+    }
+    SevenLog("dispatching entry 0x%08X", entry);""")
+Path('boot.cpp').write_text("""#include <sys/mman.h>
+extern "C" void SevenLog(const char *, ...);
+extern "C" int SevenInitMetal(void);
+extern "C" void SevenTick(void);
+extern "C" void cellGame_init_from_paramsfo(const char *);
+""" + s)
+
+# Hook only after the startup task has loaded its private SWG resource.
+unit = Path('ppu/ppu_recomp.cpp_003.cpp')
+call = b'ctx->lr = 0x001AE2BC; func_00141060(ctx); DRAIN_TRAMPOLINE(ctx);'
+unit.write_bytes(b'extern "C" void SevenIntro(unsigned);\n' + replace_once(
+    unit.read_bytes(), call, call + b'\n        SevenIntro(vm_read32(ctx->gpr[29] + 0x28));'))
+
 
 for kind in ['adec', 'vdec', 'atrac']:
     name = kind + '_overrides.cpp'

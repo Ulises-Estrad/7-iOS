@@ -1,0 +1,88 @@
+#import <Foundation/Foundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <os/log.h>
+#include <stdatomic.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include "Diagnostics.h"
+
+extern unsigned ppu_boot_frames_presented(void);
+extern unsigned cellGcm_flip_request_count(void);
+extern int rsx_metal_backend_init(uint32_t, uint32_t, const char *);
+static int logFD = -1;
+static double began;
+static atomic_uint messages, draws, ticks;
+
+void SevenLog(const char *format, ...) {
+    if (atomic_fetch_add(&messages, 1) >= 256) return;
+    char buf[512];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(buf, sizeof(buf), format, args);
+    va_end(args);
+    os_log_info(OS_LOG_DEFAULT, "[RR7] %{public}s", buf);
+    if (logFD >= 0) dprintf(logFD, "%7.3f  %s\n", CACurrentMediaTime() - began, buf);
+}
+
+void SevenTick(void) { atomic_fetch_add(&ticks, 1); }
+void SevenDrawable(void) {
+    if (!atomic_fetch_add(&draws, 1)) SevenLog("first Metal drawable scheduled");
+}
+
+// Only layer setup needs the UI thread. The game and frame clock run separately.
+int SevenInitMetal(void) {
+    __block int rc = -1;
+    SevenLog("initializing Metal");
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        rc = rsx_metal_backend_init(1280, 720, "Ridge Racer 7");
+    });
+    SevenLog("Metal init rc=%d", rc);
+    return rc;
+}
+
+void SevenBeginDiagnostics(void) {
+    began = CACurrentMediaTime();
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    NSString *path = [dir stringByAppendingPathComponent:@"Startup.log"];
+    rename(path.fileSystemRepresentation,
+           [dir stringByAppendingPathComponent:@"Previous.log"].fileSystemRepresentation);
+    logFD = open(path.fileSystemRepresentation, O_WRONLY|O_CREAT|O_TRUNC|O_APPEND, 0600);
+    SevenLog("Ridge Racer 7 build %s, %s", [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] UTF8String],
+             NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String);
+
+    // Keep a bounded copy of runtime warnings. A busy logger must never stall a guest thread.
+    int fds[2];
+    if (pipe(fds) == 0) {
+        int reader = fds[0], writer = fds[1];
+        int saved = dup(STDERR_FILENO);
+        if (saved >= 0 && fcntl(writer, F_SETFL, O_NONBLOCK) == 0 && dup2(writer, STDERR_FILENO) >= 0) {
+            dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+            dispatch_async(queue, ^{
+                char buf[4096];
+                size_t remaining = 192 * 1024;
+                ssize_t n;
+                while ((n = read(reader, buf, sizeof(buf))) > 0) {
+                    size_t size = MIN(remaining, (size_t)n);
+                    if (size && logFD >= 0) write(logFD, buf, size);
+                    remaining -= size;
+                }
+                close(reader);
+            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC), queue, ^{
+                dup2(saved, STDERR_FILENO);
+                close(saved);
+            });
+        } else {
+            close(reader);
+            if (saved >= 0) close(saved);
+        }
+        close(writer);
+    }
+    for (int i = 1; i <= 90; i += i < 10 ? 1 : 5) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * NSEC_PER_SEC),
+                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            SevenLog("ticks=%u flips=%u presented=%u drawables=%u", atomic_load(&ticks),
+                     cellGcm_flip_request_count(), ppu_boot_frames_presented(), atomic_load(&draws));
+        });
+    }
+}

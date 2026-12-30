@@ -11,7 +11,7 @@ add_subdirectory(../build/SDL sdl EXCLUDE_FROM_ALL)
 add_subdirectory("${SDK}" runtime EXCLUDE_FROM_ALL)
 file(GLOB PPU "${GUEST}/ppu/*.cpp")
 file(GLOB SPU "${GUEST}/spu/*/spu_recomp.c" "${GUEST}/spu/*.c")
-add_executable(Seven MACOSX_BUNDLE main.m
+add_executable(Seven MACOSX_BUNDLE Intro.cpp main.m Diagnostics.m Controller.m
     "${GUEST}/boot.cpp" "${GUEST}/ppu_hle_nids.cpp"
     "${GUEST}/font_overrides.cpp" "${GUEST}/dmux_overrides.cpp"
     ../windows/host/stubs.cpp ../windows/host/hle_overrides.cpp
@@ -21,14 +21,14 @@ add_executable(Seven MACOSX_BUNDLE main.m
     "${SDK}/runtime/spu/spu_dispatch_mt.c"
     ${SPU} ${PPU})
 set_target_properties(Seven PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" LINKER_LANGUAGE CXX)
-set_source_files_properties(main.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+set_source_files_properties(main.m Diagnostics.m Controller.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 set_source_files_properties(${PPU} PROPERTIES COMPILE_OPTIONS "-O0;-w")
 set_source_files_properties(${SPU} "${SDK}/runtime/spu/spu_dispatch_mt.c" PROPERTIES COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT COMPILE_OPTIONS "-O1;-w")
 target_compile_options(Seven PRIVATE -ffp-contract=off)
-target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${SDK}/libs/video"
+target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${SDK}/libs/input" "${SDK}/libs/video"
     "${SDK}/runtime/ppu" "${SDK}/runtime/spu" "${SDK}/runtime/memory"
     "${SDK}/runtime/syscalls" "${SDK}/runtime/platform")
-target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework UIKit" "-framework Metal" "-framework QuartzCore")
+target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework GameController" "-framework UIKit" "-framework Metal" "-framework QuartzCore")
 target_sources(Seven PRIVATE "${GUEST}/adec_overrides.cpp" "${GUEST}/vdec_overrides.cpp" "${GUEST}/atrac_overrides.cpp")
 target_include_directories(Seven PRIVATE "${GUEST}/media/include")
 target_link_libraries(Seven PRIVATE "${GUEST}/media/lib/libavcodec.a" "${GUEST}/media/lib/libswscale.a" "${GUEST}/media/lib/libavutil.a")

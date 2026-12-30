@@ -29,3 +29,23 @@ patch(compat, '#  include <mach/mach_vm.h>', '#  include <mach/vm_map.h>')
 patch(compat, 'mach_vm_address_t a = (mach_vm_address_t)addr;', 'vm_address_t a = (vm_address_t)addr;')
 patch(compat, 'mach_vm_size_t    sz', 'vm_size_t         sz')
 patch(compat, 'mach_vm_region(mach_task_self()', 'vm_region_64(mach_task_self()')
+
+# Use one input source. SDL must not open the same controller on a guest worker.
+pad = 'sdk/libs/input/cellPad.c'
+src = Path(pad).read_text()
+layout = src[src.index('typedef struct {'):src.index('} PadHostState;') + len('} PadHostState;')]
+flags = [line for line in Path('sdk/libs/input/cellPad.h').read_text().splitlines()
+         if line.startswith('#define CELL_PAD_CTRL_') and 'CELL_PAD_CTRL_PS ' not in line]
+assert len(flags) == 16
+Path('SevenPad.h').write_text('#include <stdint.h>\n' + '\n'.join(flags) + '\n' +
+                               layout.replace('u16 ', 'uint16_t ').replace('u8 ', 'uint8_t '))
+patch(pad, '    pad_init_backend();', '    /* GameController initialized on main */')
+patch(pad, '    pad_poll_sdl2();', """    extern void SevenPollPads(PadHostState *, int);
+    SevenPollPads(s_host_state, PAD_MAX_HOST_PORTS);""")
+patch(metal, '#import <Metal/Metal.h>', '#import <Metal/Metal.h>\nextern void SevenDrawable(void);')
+m = Path(metal)
+source = m.read_text()
+present = 'if (drawable) [cb presentDrawable:drawable];'
+if present in source:
+    assert source.count(present) == 2
+    m.write_text(source.replace(present, 'if (drawable) { [cb presentDrawable:drawable]; SevenDrawable(); }'))

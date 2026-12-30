@@ -28,6 +28,9 @@ xcrun lipo "$app/Seven" -verify_arch arm64
 xcrun vtool -show-build "$app/Seven" | grep -Ei 'platform[[:space:]]+IOS'
 nm "$app/Seven" | grep " _ppu_run$" > /dev/null
 nm "$app/Seven" | grep ' _rsx_metal_backend_init$' > /dev/null
+nm "$app/Seven" | grep ' _SevenPollPads$' > /dev/null
+nm "$app/Seven" | grep ' _SevenIntro$' > /dev/null
+test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = 'Ridge Racer 7'
 cp sdk/LICENSE "$app/SDK-LICENSE.txt"
 cp FFmpeg/COPYING.LGPLv2.1 "$app/FFmpeg-LICENSE.txt"
 cp SDL/LICENSE.txt "$app/SDL-LICENSE.txt"

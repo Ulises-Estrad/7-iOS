@@ -5,7 +5,8 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <unistd.h>
-extern unsigned ppu_boot_frames_presented(void);
+#include "Diagnostics.h"
+extern void SevenConnectControllers(void);
 extern int seven_start(int argc, char **argv);
 
 @interface Screen : UIView
@@ -19,7 +20,6 @@ CAMetalLayer *SevenLayer(void) { return surface; }
 
 @interface Port : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
-@property(nonatomic,strong) UILabel *status;
 @property(nonatomic,assign) BOOL ready;
 @end
 @implementation Port
@@ -30,20 +30,16 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     surface = (CAMetalLayer *)screen.layer;
     controller.view = screen;
     self.window.rootViewController = controller;
-    self.status = [[UILabel alloc] initWithFrame:screen.bounds];
-    self.status.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.status.textColor = UIColor.whiteColor;
-    self.status.backgroundColor = [UIColor colorWithRed:0.025 green:0.09 blue:0.16 alpha:0.83];
-    self.status.numberOfLines = 0;
-    self.status.adjustsFontSizeToFitWidth = YES;
-    self.status.minimumScaleFactor = 0.5;
-    self.status.textAlignment = NSTextAlignmentCenter;
-    [screen addSubview:self.status];
+    screen.backgroundColor = UIColor.blackColor;
+    self.window.backgroundColor = UIColor.blackColor;
+    SevenBeginDiagnostics();
     [self.window makeKeyAndVisible];
     return YES;
 }
 - (void)applicationDidBecomeActive:(UIApplication *)app {
     if (self.ready) return;
+    self.ready = YES;
+    SevenLog("checking local data");
     NSString *data = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"data"];
     NSMutableArray *missing = [NSMutableArray array];
     NSDictionary *sizes = @{
@@ -81,7 +77,7 @@ CAMetalLayer *SevenLayer(void) { return surface; }
             [missing addObject:file];
     }
     if (missing.count) {
-        self.status.text = [NSString stringWithFormat:@"Missing or incomplete files\n%@", [missing componentsJoinedByString:@"\n"]];
+        SevenLog("missing or incomplete: %s", [missing componentsJoinedByString:@", "].UTF8String);
         return;
     }
     NSString *documents = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
@@ -89,7 +85,7 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     NSError *error = nil;
     if (![NSFileManager.defaultManager createDirectoryAtPath:hdd withIntermediateDirectories:YES attributes:nil error:&error] ||
         chdir(documents.fileSystemRepresentation) != 0) {
-        self.status.text = error.localizedDescription ?: @"Cannot open save folder.";
+        SevenLog("save folder error: %s", error ? error.localizedDescription.UTF8String : strerror(errno));
         return;
     }
     setenv("PS3_VFS_ROOT", data.fileSystemRepresentation, 1);
@@ -97,31 +93,23 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     setenv("RR7_FONT_DIR", [data stringByAppendingPathComponent:@"dev_flash/data/font"].fileSystemRepresentation, 1);
     setenv("PS3_HDD0_ROOT", hdd.fileSystemRepresentation, 1);
     setenv("GCM_FIFO_STRICT", "1", 1);
+    SevenLog("data ready, initializing SDL");
     SDL_SetMainReady();
-    if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) < 0) {
-        NSLog(@"SDL initialization: %s", SDL_GetError());
+    if (SDL_Init(SDL_INIT_AUDIO) < 0) {
+        SevenLog("SDL initialization: %s", SDL_GetError());
     }
-    self.ready = YES;
-    self.status.text = @"Starting Ridge Racer 7…";
+    SevenConnectControllers();
+    SevenLog("starting guest thread");
     NSThread *game = [[NSThread alloc] initWithBlock:^{
         @autoreleasepool {
             NSString *elf = [data stringByAppendingPathComponent:@"EBOOT.elf"];
             char *args[] = {"Seven", (char *)elf.fileSystemRepresentation, NULL};
             int result = seven_start(2, args);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.status.text = [NSString stringWithFormat:@"Game exited (%d)", result];
-                self.status.hidden = NO;
-            });
+            SevenLog("game returned %d", result);
         }
     }];
     game.stackSize = 8 * 1024 * 1024;
     [game start];
-    [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
-        if (ppu_boot_frames_presented()) {
-            self.status.hidden = YES;
-            [timer invalidate];
-        }
-    }];
 }
 @end
 
