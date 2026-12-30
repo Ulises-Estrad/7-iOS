@@ -19,8 +19,8 @@ mkdir -p Payload
 cp -R device/Seven.app Payload/
 app=Payload/Seven.app
 plutil -lint "$app/Info.plist"
-xcrun lipo -verify_arch arm64 "$app/Seven"
-xcrun vtool -show-build "$app/Seven" | grep 'platform IOS'
+xcrun lipo "$app/Seven" -verify_arch arm64
+xcrun vtool -show-build "$app/Seven" | grep -Ei 'platform[[:space:]]+IOS'
 nm "$app/Seven" | grep ' _rsx_metal_backend_init$' > /dev/null
 cp sdk/LICENSE "$app/SDK-LICENSE.txt"
 cp SDL/LICENSE.txt "$app/SDL-LICENSE.txt"
@@ -28,5 +28,6 @@ ditto -c -k --norsrc Payload ../7-iOS-runtime.ipa
 cd ..
 unzip -tq 7-iOS-runtime.ipa
 shasum -a 256 7-iOS-runtime.ipa > ios.sha256
+
 
 
