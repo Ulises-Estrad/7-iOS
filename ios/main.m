@@ -109,3 +109,4 @@ CAMetalLayer *SevenLayer(void) { return surface; }
 int main(int argc, char **argv) {
     @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(Port.class)); }
 }
+uint8_t *vm_base __attribute__((weak)) = NULL;

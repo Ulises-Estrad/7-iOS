@@ -8,7 +8,7 @@ permissions:
   contents: write
 jobs:
   device:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
@@ -21,3 +21,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "ios-runtime-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 7-iOS-runtime.ipa ios.sha256 --target "$GITHUB_SHA" --prerelease --title 'iOS ARM64 runtime test' --notes 'Unsigned Metal display and data validation build. Does not contain a linked game executable. Requires signing. See README.'
+
