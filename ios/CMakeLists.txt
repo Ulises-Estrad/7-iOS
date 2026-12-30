@@ -25,7 +25,7 @@ set_source_files_properties(main.m Diagnostics.m Controller.m PROPERTIES COMPILE
 set_source_files_properties(${PPU} PROPERTIES COMPILE_OPTIONS "-O0;-w")
 set_source_files_properties(${SPU} "${SDK}/runtime/spu/spu_dispatch_mt.c" PROPERTIES COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT COMPILE_OPTIONS "-O1;-w")
 target_compile_options(Seven PRIVATE -ffp-contract=off)
-target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${SDK}/libs/input" "${SDK}/libs/video"
+target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${GUEST}" "${SDK}/libs/video"
     "${SDK}/runtime/ppu" "${SDK}/runtime/spu" "${SDK}/runtime/memory"
     "${SDK}/runtime/syscalls" "${SDK}/runtime/platform")
 target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework GameController" "-framework UIKit" "-framework Metal" "-framework QuartzCore")

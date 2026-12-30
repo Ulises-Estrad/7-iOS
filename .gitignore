@@ -7,3 +7,4 @@
 /userdata/
 *.ipa.partial
 __pycache__/
+*.log
