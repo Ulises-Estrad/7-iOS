@@ -8,10 +8,10 @@ permissions:
   contents: write
 jobs:
   device:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Build and validate arm64

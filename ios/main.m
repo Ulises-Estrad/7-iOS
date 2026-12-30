@@ -34,6 +34,8 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     self.status.textColor = UIColor.whiteColor;
     self.status.backgroundColor = [UIColor colorWithRed:0.025 green:0.09 blue:0.16 alpha:0.83];
     self.status.numberOfLines = 0;
+    self.status.adjustsFontSizeToFitWidth = YES;
+    self.status.minimumScaleFactor = 0.5;
     self.status.textAlignment = NSTextAlignmentCenter;
     [screen addSubview:self.status];
     [self.window makeKeyAndVisible];
@@ -43,13 +45,39 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     if (self.ready) return;
     NSString *data = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/data"];
     NSMutableArray *missing = [NSMutableArray array];
-    for (NSString *file in @[@"EBOOT.elf", @"PS3_GAME/USRDIR", @"dev_flash/data/font"]) {
+    NSDictionary *sizes = @{
+        @"PS3_GAME/ICON0.PNG": @(77970ULL),
+        @"PS3_GAME/ICON1.PAM": @(2285568ULL),
+        @"PS3_GAME/PARAM.SFO": @(976ULL),
+        @"PS3_GAME/PIC0.PNG": @(171326ULL),
+        @"PS3_GAME/PIC0_00.PNG": @(174895ULL),
+        @"PS3_GAME/PIC0_01.PNG": @(171326ULL),
+        @"PS3_GAME/PIC1.PNG": @(1633445ULL),
+        @"PS3_GAME/PIC2.PNG": @(35740ULL),
+        @"PS3_GAME/PIC2_00.PNG": @(36050ULL),
+        @"PS3_GAME/PIC2_01.PNG": @(35740ULL),
+        @"PS3_GAME/PS3LOGO.DAT": @(5120ULL),
+        @"PS3_GAME/SND0.AT3": @(289960ULL),
+        @"PS3_GAME/USRDIR/AURORAVISION.PAM": @(59576320ULL),
+        @"PS3_GAME/USRDIR/BGM.NUB": @(615863504ULL),
+        @"PS3_GAME/USRDIR/E3.PAM": @(151226368ULL),
+        @"PS3_GAME/USRDIR/EBOOT.BIN": @(7821232ULL),
+        @"PS3_GAME/USRDIR/ENDING.PAM": @(614176768ULL),
+        @"PS3_GAME/USRDIR/GAME_DJ.NUB": @(152147600ULL),
+        @"PS3_GAME/USRDIR/INTRO.PAM": @(164446208ULL),
+        @"PS3_GAME/USRDIR/MENU.PAM": @(49606656ULL),
+        @"PS3_GAME/USRDIR/RR7.DAT": @(5231794176ULL),
+        @"PS3_GAME/USRDIR/TITLE.PAM": @(73951232ULL),
+        @"PS3_GAME/USRDIR/TITLE2.PAM": @(76324864ULL),
+        @"EBOOT.elf": @(7818800ULL),
+        @"dev_flash/data/font/SCE-PS3-RD-R-LATIN.TTF": @(38388ULL),
+        @"dev_flash/data/font/SCE-PS3-NR-R-JPN.TTF": @(3103800ULL),
+    };
+    for (NSString *file in sizes) {
         NSString *path = [data stringByAppendingPathComponent:file];
-        BOOL directory = NO;
-        if (![NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&directory] ||
-            ([file isEqualToString:@"EBOOT.elf"] ?
-             directory || [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileSize != 7818800 :
-             !directory)) [missing addObject:file];
+        NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+        if (![attrs.fileType isEqualToString:NSFileTypeRegular] || attrs.fileSize != [sizes[file] unsignedLongLongValue])
+            [missing addObject:file];
     }
     if (seven_start && !missing.count) {
         self.ready = YES;
@@ -68,7 +96,7 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     self.status.text = [NSString stringWithFormat:@"7-iOS  /  ARM64 runtime test\n%@\n%@\n%@",
         self.ready ? surface.device.name : @"Metal initialization failed",
         seven_start ? @"Game module linked" : @"Game module absent",
-        missing.count ? [@"Check Documents/data/\n" stringByAppendingString:[missing componentsJoinedByString:@"\n"]] : @"Local data paths found"];
+        missing.count ? [@"Check Documents/data/\n" stringByAppendingString:[[missing subarrayWithRange:NSMakeRange(0,MIN(6,missing.count))] componentsJoinedByString:@"\n"]] : @"Local data paths found"];
 }
 - (void)applicationWillResignActive:(UIApplication *)app {
     if (self.ready && !self.status.hidden) {
