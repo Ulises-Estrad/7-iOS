@@ -22,3 +22,4 @@ patch(metal, 's_headless = 1;\n        rc = create_offscreen();', '''extern CAMe
             s_layer.drawableSize = CGSizeMake(s_width, s_height);
         }
         rc = s_headless ? create_offscreen() : 0;''')
+patch('sdk/CMakeLists.txt', '-msse4.1', '# ARM64 uses the portable path')
