@@ -1,0 +1,48 @@
+from pathlib import Path
+import tarfile
+import hashlib
+import subprocess
+import sys
+
+archive = Path('../ios/workloads.tar.gz')
+if hashlib.sha256(archive.read_bytes()).hexdigest() != '632da5ac3e585f225611a46000362d2c7c4f7ceec111520bdc16331f25647f79':
+    raise ValueError('Unexpected PPU or SPU source archive')
+with tarfile.open(archive) as tar:
+    for member in tar:
+        if not member.isfile() or '..' in Path(member.name).parts or not member.name.startswith(('ppu/', 'spu/')):
+            raise ValueError(member.name)
+        tar.extract(member)
+for p in Path('spu').glob('*/spu_recomp.*'):
+    p.write_text(p.read_text().replace('../../runtime/spu/', ''))
+p = Path('spu/spu_workloads.c')
+s = p.read_text()
+start = s.index('    if (rr7_dsp_fma_enabled())')
+end = s.index('    spu_begin_image(0);', start)
+s = s[:start] + s[s.index('    spu_begin_image(42); spu_', start):end].replace('    }\n', '') + s[end:]
+p.write_text(s)
+subprocess.run([sys.executable, 'sdk/tools/gen_hle_nids.py', '--out', 'ppu_hle_nids.cpp', '--all'], check=True)
+host = Path('../windows/host')
+font = (host/'font_overrides.cpp').read_text().replace('../toolkit/ps3recomp/', 'sdk/')
+font = font.replace('#include <ps3emu/vm_mutation.h>', '')
+# The entire iOS guest mapping is writable from creation.
+font = font[:font.index('#ifdef _WIN32', font.index('void initialize_ft('))] + font[font.index('    uint32_t lib=base+32u'):]
+Path('font_overrides.cpp').write_text(font)
+Path('dmux_overrides.cpp').write_text((host/'dmux_overrides.cpp').read_text())
+Path('media_trace.h').write_text((host/'media_trace.h').read_text().replace('<windows.h>', '"win32_compat.h"'))
+s = Path('sdk/templates/project/main.cpp').read_text()
+s = s.replace('int main(int argc, char** argv)', '''extern "C" void rr7_register_font_overrides();
+extern "C" void rr7_register_hle_overrides();
+extern "C" void rr7_register_pamf_overrides();
+extern "C" void rr7_register_dmux_overrides();
+extern "C" void vm_write_bytes(uint64_t addr, const void *source, uint32_t length) {
+    uint32_t offset = static_cast<uint32_t>(addr);
+    if (offset < ppu_vm_size && length <= ppu_vm_size - offset)
+        memcpy(vm_base + offset, source, length);
+}
+extern "C" int seven_start(int argc, char** argv)''')
+s = s.replace('    lv2_init_syscalls();', '''    rr7_register_hle_overrides();
+    rr7_register_font_overrides();
+    rr7_register_pamf_overrides();
+    rr7_register_dmux_overrides();
+    lv2_init_syscalls();''')
+Path('boot.cpp').write_text(s)

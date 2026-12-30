@@ -2,9 +2,10 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <Metal/Metal.h>
 
-extern int rsx_metal_backend_init(uint32_t width, uint32_t height, const char *title);
-extern void rsx_metal_backend_present(void);
-extern void rsx_metal_backend_shutdown(void);
+#include <pthread.h>
+#include <unistd.h>
+extern int seven_start(int argc, char **argv);
+
 @interface Screen : UIView
 @end
 @implementation Screen
@@ -41,7 +42,7 @@ CAMetalLayer *SevenLayer(void) { return surface; }
 }
 - (void)applicationDidBecomeActive:(UIApplication *)app {
     if (self.ready) return;
-    NSString *data = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/data"];
+    NSString *data = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"data"];
     NSMutableArray *missing = [NSMutableArray array];
     NSDictionary *sizes = @{
         @"PS3_GAME/ICON0.PNG": @(77970ULL),
@@ -77,22 +78,41 @@ CAMetalLayer *SevenLayer(void) { return surface; }
         if (![attrs.fileType isEqualToString:NSFileTypeRegular] || attrs.fileSize != [sizes[file] unsignedLongLongValue])
             [missing addObject:file];
     }
-    self.ready = rsx_metal_backend_init(1280,720,"Seven") == 0;
-    if (self.ready) rsx_metal_backend_present();
-    self.status.text = [NSString stringWithFormat:@"7-iOS  /  ARM64 runtime test\n%@\n%@\n%@",
-        self.ready ? surface.device.name : @"Metal initialization failed",
-        @"Game module absent",
-        missing.count ? [@"Check Documents/data/\n" stringByAppendingString:[[missing subarrayWithRange:NSMakeRange(0,MIN(6,missing.count))] componentsJoinedByString:@"\n"]] : @"Local data paths found"];
-}
-- (void)applicationWillResignActive:(UIApplication *)app {
-    if (self.ready && !self.status.hidden) {
-        rsx_metal_backend_shutdown();
-        self.ready = NO;
+    if (missing.count) {
+        self.status.text = [NSString stringWithFormat:@"Missing or incomplete files\n%@", [missing componentsJoinedByString:@"\n"]];
+        return;
     }
+    NSString *documents = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    NSString *hdd = [documents stringByAppendingPathComponent:@"dev_hdd0"];
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:hdd withIntermediateDirectories:YES attributes:nil error:&error] ||
+        chdir(documents.fileSystemRepresentation) != 0) {
+        self.status.text = error.localizedDescription ?: @"Cannot open save folder.";
+        return;
+    }
+    setenv("PS3_VFS_ROOT", data.fileSystemRepresentation, 1);
+    setenv("PS3_DEV_FLASH", [data stringByAppendingPathComponent:@"dev_flash"].fileSystemRepresentation, 1);
+    setenv("RR7_FONT_DIR", [data stringByAppendingPathComponent:@"dev_flash/data/font"].fileSystemRepresentation, 1);
+    setenv("PS3_HDD0_ROOT", hdd.fileSystemRepresentation, 1);
+    setenv("GCM_FIFO_STRICT", "1", 1);
+    self.ready = YES;
+    self.status.hidden = YES;
+    NSThread *game = [[NSThread alloc] initWithBlock:^{
+        @autoreleasepool {
+            NSString *elf = [data stringByAppendingPathComponent:@"EBOOT.elf"];
+            char *args[] = {"Seven", (char *)elf.fileSystemRepresentation, NULL};
+            int result = seven_start(2, args);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.status.text = [NSString stringWithFormat:@"Game exited (%d)", result];
+                self.status.hidden = NO;
+            });
+        }
+    }];
+    game.stackSize = 8 * 1024 * 1024;
+    [game start];
 }
 @end
 
 int main(int argc, char **argv) {
     @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(Port.class)); }
 }
-uint8_t *vm_base = NULL;

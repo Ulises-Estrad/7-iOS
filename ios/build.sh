@@ -13,6 +13,7 @@ fetch() {
 fetch sdk https://github.com/sp00nznet/ps3recomp.git a679051ef304555291de2eb3ec8a3dbf64a761a8
 fetch SDL https://github.com/libsdl-org/SDL.git 98d1f3a45aae568ccd6ed5fec179330f47d4d356
 python3 ../ios/prepare.py
+python3 ../ios/guest.py
 cmake -S ../ios -B device -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
 cmake --build device --target Seven -j 4 -- -k
 mkdir -p Payload
@@ -21,16 +22,17 @@ app=Payload/Seven.app
 plutil -lint "$app/Info.plist"
 xcrun lipo "$app/Seven" -verify_arch arm64
 xcrun vtool -show-build "$app/Seven" | grep -Ei 'platform[[:space:]]+IOS'
+nm "$app/Seven" | grep " _ppu_run$" > /dev/null
 nm "$app/Seven" | grep ' _rsx_metal_backend_init$' > /dev/null
 cp sdk/LICENSE "$app/SDK-LICENSE.txt"
 cp SDL/LICENSE.txt "$app/SDL-LICENSE.txt"
-rm -f ../7-iOS-runtime.ipa
-zip -qrX ../7-iOS-runtime.ipa Payload
+rm -f ../7-iOS-code.ipa
+zip -qrX ../7-iOS-code.ipa Payload
 cd ..
-unzip -tq 7-iOS-runtime.ipa
-unzip -Z1 7-iOS-runtime.ipa | grep -Fx 'Payload/Seven.app/Seven'
-unzip -Z1 7-iOS-runtime.ipa | grep -Fx 'Payload/Seven.app/Info.plist'
-shasum -a 256 7-iOS-runtime.ipa > ios.sha256
+unzip -tq 7-iOS-code.ipa
+unzip -Z1 7-iOS-code.ipa | grep -Fx 'Payload/Seven.app/Seven'
+unzip -Z1 7-iOS-code.ipa | grep -Fx 'Payload/Seven.app/Info.plist'
+shasum -a 256 7-iOS-code.ipa > ios.sha256
 
 
 

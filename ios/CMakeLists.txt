@@ -5,10 +5,27 @@ set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+set(SDK "${CMAKE_CURRENT_SOURCE_DIR}/../build/sdk")
+set(GUEST "${CMAKE_CURRENT_SOURCE_DIR}/../build")
 add_subdirectory(../build/SDL sdl EXCLUDE_FROM_ALL)
-add_subdirectory(../build/sdk runtime EXCLUDE_FROM_ALL)
-add_executable(Seven MACOSX_BUNDLE main.m)
+add_subdirectory("${SDK}" runtime EXCLUDE_FROM_ALL)
+file(GLOB PPU "${GUEST}/ppu/*.cpp")
+file(GLOB SPU "${GUEST}/spu/*/spu_recomp.c" "${GUEST}/spu/*.c")
+add_executable(Seven MACOSX_BUNDLE main.m
+    "${GUEST}/boot.cpp" "${GUEST}/ppu_hle_nids.cpp"
+    "${GUEST}/font_overrides.cpp" "${GUEST}/dmux_overrides.cpp"
+    ../windows/host/stubs.cpp ../windows/host/hle_overrides.cpp
+    ../windows/host/pamf_overrides.cpp
+    "${SDK}/runtime/ppu/ppu_loader.cpp" "${SDK}/runtime/ppu/ppu_fs.cpp"
+    "${SDK}/runtime/ppu/ppu_hle.cpp" "${SDK}/runtime/ppu/ppu_sysprx.cpp"
+    "${SDK}/runtime/spu/spu_dispatch_mt.c"
+    ${SPU} ${PPU})
 set_target_properties(Seven PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" LINKER_LANGUAGE CXX)
-target_compile_options(Seven PRIVATE -fobjc-arc)
+set_source_files_properties(main.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+set_source_files_properties(${PPU} PROPERTIES COMPILE_OPTIONS "-O0;-w")
+set_source_files_properties(${SPU} "${SDK}/runtime/spu/spu_dispatch_mt.c" PROPERTIES COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT COMPILE_OPTIONS "-O1;-w")
+target_compile_options(Seven PRIVATE -ffp-contract=off)
+target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${SDK}/libs/video"
+    "${SDK}/runtime/ppu" "${SDK}/runtime/spu" "${SDK}/runtime/memory"
+    "${SDK}/runtime/syscalls" "${SDK}/runtime/platform")
 target_link_libraries(Seven PRIVATE ps3recomp_runtime "-framework UIKit" "-framework Metal" "-framework QuartzCore")
-target_sources(Seven PRIVATE ../build/sdk/runtime/host/host_stubs.c)
