@@ -22,7 +22,7 @@ plutil -lint "$app/Info.plist"
 xcrun lipo -verify_arch arm64 "$app/Seven"
 xcrun vtool -show-build "$app/Seven" | grep 'platform IOS'
 nm "$app/Seven" | grep ' _rsx_metal_backend_init$' > /dev/null
-cp sdk/LICENSE* "$app/"
+cp sdk/LICENSE "$app/SDK-LICENSE.txt"
 cp SDL/LICENSE.txt "$app/SDL-LICENSE.txt"
 ditto -c -k --norsrc Payload ../7-iOS-runtime.ipa
 cd ..

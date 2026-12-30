@@ -5,8 +5,6 @@
 extern int rsx_metal_backend_init(uint32_t width, uint32_t height, const char *title);
 extern void rsx_metal_backend_present(void);
 extern void rsx_metal_backend_shutdown(void);
-extern int seven_start(const char *elf) __attribute__((weak_import));
-
 @interface Screen : UIView
 @end
 @implementation Screen
@@ -79,23 +77,11 @@ CAMetalLayer *SevenLayer(void) { return surface; }
         if (![attrs.fileType isEqualToString:NSFileTypeRegular] || attrs.fileSize != [sizes[file] unsignedLongLongValue])
             [missing addObject:file];
     }
-    if (seven_start && !missing.count) {
-        self.ready = YES;
-        self.status.hidden = YES;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            int rc = seven_start([data stringByAppendingPathComponent:@"EBOOT.elf"].fileSystemRepresentation);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.status.text = [NSString stringWithFormat:@"Runtime exited (%d)", rc];
-                self.status.hidden = NO;
-            });
-        });
-        return;
-    }
     self.ready = rsx_metal_backend_init(1280,720,"Seven") == 0;
     if (self.ready) rsx_metal_backend_present();
     self.status.text = [NSString stringWithFormat:@"7-iOS  /  ARM64 runtime test\n%@\n%@\n%@",
         self.ready ? surface.device.name : @"Metal initialization failed",
-        seven_start ? @"Game module linked" : @"Game module absent",
+        @"Game module absent",
         missing.count ? [@"Check Documents/data/\n" stringByAppendingString:[[missing subarrayWithRange:NSMakeRange(0,MIN(6,missing.count))] componentsJoinedByString:@"\n"]] : @"Local data paths found"];
 }
 - (void)applicationWillResignActive:(UIApplication *)app {
@@ -109,4 +95,4 @@ CAMetalLayer *SevenLayer(void) { return surface; }
 int main(int argc, char **argv) {
     @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(Port.class)); }
 }
-uint8_t *vm_base __attribute__((weak)) = NULL;
+uint8_t *vm_base = NULL;
