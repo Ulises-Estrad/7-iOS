@@ -1,0 +1,266 @@
+{
+  "0": {
+    "0001AF78": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_is_downloaded(ctx)) return;"
+      ]
+    ]
+  },
+  "2": {
+    "0012BA58": [
+      [
+        1,
+        0,
+        "    if (rr7_stock_disc_start(ctx)) return;"
+      ]
+    ],
+    "0012BB64": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_start(ctx)) return;"
+      ]
+    ],
+    "0012BC10": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_start(ctx)) return;"
+      ]
+    ],
+    "0012BC64": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_start(ctx)) return;"
+      ]
+    ],
+    "0012BD34": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_available(ctx)) return;"
+      ]
+    ],
+    "0012C118": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_random_song(ctx)) return;"
+      ]
+    ],
+    "0013A6E4": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_lookup_text(ctx)) return;"
+      ]
+    ]
+  },
+  "3": {
+    "001B0258": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_get_row(ctx)) return;"
+      ]
+    ],
+    "001B1130": [
+      [
+        1,
+        0,
+        "    rr7_net_disc_publish_rows(ctx);"
+      ]
+    ]
+  },
+  "4": {
+    "001DA838": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_count_for_disc(ctx)) return;"
+      ]
+    ],
+    "001DA8B8": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_song_artist(ctx)) return;"
+      ]
+    ],
+    "001DA910": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_song_at(ctx)) return;"
+      ]
+    ],
+    "001DA970": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_song_disc(ctx)) return;"
+      ]
+    ],
+    "001DAA04": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_song_position(ctx)) return;"
+      ]
+    ],
+    "001DB40C": [
+      [
+        1,
+        0,
+        "    if (rr7_net_disc_song_title(ctx)) return;"
+      ]
+    ]
+  },
+  "6": {
+    "002C7A60": [
+      [
+        1,
+        0,
+        "        if (rr7_av_choose_song(ctx)) return;"
+      ]
+    ],
+    "002C7DD0": [
+      [
+        158,
+        1,
+        "        ctx->gpr[10] = rr7_av_id(uint32_t(ctx->gpr[28]),uint32_t(ctx->gpr[8] + ctx->gpr[0]));"
+      ]
+    ],
+    "002C80CC": [
+      [
+        56,
+        1,
+        "        ctx->gpr[8] = rr7_av_last(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[8] + ctx->gpr[0]));"
+      ],
+      [
+        77,
+        1,
+        "        ctx->gpr[0] = rr7_av_available(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[9] + 0xC));"
+      ],
+      [
+        119,
+        1,
+        "        ctx->gpr[0] = rr7_av_available(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[9] + 0xC));"
+      ],
+      [
+        151,
+        1,
+        "        ctx->gpr[7] = rr7_av_last(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[25] + ctx->gpr[0]));"
+      ],
+      [
+        160,
+        1,
+        "        ctx->gpr[0] = rr7_av_available(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[9] + 0xC));"
+      ],
+      [
+        205,
+        1,
+        "        ctx->gpr[4] = rr7_av_id(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[10] + ctx->gpr[0]));"
+      ],
+      [
+        333,
+        1,
+        "        ctx->gpr[0] = rr7_av_available(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[9] + 0xC));"
+      ],
+      [
+        337,
+        1,
+        "        ctx->gpr[9] = rr7_av_last(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[6] + ctx->gpr[11]));"
+      ],
+      [
+        395,
+        1,
+        "        ctx->gpr[0] = rr7_av_available(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[9] + 0xC));"
+      ],
+      [
+        399,
+        1,
+        "        ctx->gpr[9] = rr7_av_last(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[6] + ctx->gpr[11]));"
+      ],
+      [
+        615,
+        1,
+        "        ctx->gpr[10] = rr7_av_last(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[8] + ctx->gpr[9]));"
+      ],
+      [
+        631,
+        1,
+        "        ctx->gpr[0] = rr7_av_available(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[9] + 0xC));"
+      ],
+      [
+        679,
+        0,
+        "        ctx->gpr[4] = rr7_av_play_id(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[4]));"
+      ],
+      [
+        694,
+        1,
+        "        rr7_av_mark_played(uint32_t(ctx->gpr[31]),uint32_t(ctx->gpr[9] + 0xC));"
+      ]
+    ],
+    "002DE024": [
+      [
+        1,
+        0,
+        "    rr7_net_disc_stop_owner(ctx);"
+      ]
+    ],
+    "002DE080": [
+      [
+        1,
+        0,
+        "    if (rr7_race_music_pause(ctx, true)) return;\n    if (rr7_race_music_pause(ctx, true)) return;"
+      ]
+    ],
+    "002DE0E8": [
+      [
+        1,
+        0,
+        "    if (rr7_race_music_pause(ctx, false)) return;\n    if (rr7_race_music_pause(ctx, false)) return;"
+      ]
+    ],
+    "002DE3D8": [
+      [
+        1,
+        0,
+        "    if (rr7_stock_disc_gain(ctx)) return;"
+      ]
+    ]
+  },
+  "7": {
+    "00307100": [
+      [
+        77,
+        0,
+        "        if (rr7_race_super_shuffle(ctx, vm_read32(ctx->gpr[30] - 0x7F44),\n                vm_read32(vm_read32(ctx->gpr[30] - 0x7FB4) + 0x38474))) {\n            ctx->gpr[11] = ctx->gpr[3];\n            goto loc_0030721C;\n        }"
+      ]
+    ],
+    "0030735C": [
+      [
+        102,
+        0,
+        "        {\n            const auto disc = uint32_t(ctx->gpr[10]);\n            if (disc == 1 || disc == 2) {\n                const auto count = vm_read32(ctx->gpr[31] + 0x98 + 4 * (disc - 1));\n                ctx->gpr[8] = rr7_flyover_disc_position(disc, count, uint32_t(ctx->gpr[8]));\n                vm_write32(ctx->gpr[9] + 4, ctx->gpr[8]);\n            }\n        }"
+      ]
+    ],
+    "0030A7EC": [
+      [
+        58,
+        0,
+        "        {\n            const uint32_t disc = uint32_t(ctx->gpr[5]);\n            const uint32_t menu = uint32_t(ctx->gpr[3]);\n            if ((disc == 1 || disc == 2) && vm_read32(menu + 0x10) != disc) {\n                vm_write32(menu + 0x14, 0);\n                vm_write32(menu + 0x14 + 4 * disc, 0);\n            }\n        }"
+      ],
+      [
+        116,
+        0,
+        "        if (rr7_race_super_shuffle(ctx, vm_read32(ctx->gpr[30] - 0x7F90),\n                vm_read32(vm_read32(ctx->gpr[30] - 0x7F8C) + 0x38474))) goto loc_0030A98C;"
+      ]
+    ]
+  }
+}

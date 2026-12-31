@@ -39,9 +39,15 @@ int main() {
         unsigned height=width==1280 ? 720 : width==1902 ? 1033 : width==2556 ? 1179 : 1320;
         for(unsigned scale=25;scale<=200;scale++) {
             unsigned w=rr7_scale(width,scale),h=rr7_scale(height,scale);
-            auto full=rr7_view(w,h,0),hud=rr7_view(w,h,1);
+            RR7Display cfg{width,height,scale};
+            auto output=rr7_target(cfg,0x880000,1280,720,1);
+            auto world=rr7_target(cfg,0x10000,1280,720,0);
+            auto square=rr7_target(cfg,0x10000,512,512,0);
+            assert(output.w==width && output.h==height);
+            assert(world.w==w && world.h==h && square.w==512 && square.h==512);
+            auto full=rr7_view(w,h,0),hud=rr7_view(output.w,output.h,1);
             assert(full.w==w && full.h==h && !full.x && !full.y);
-            assert(hud.w<=w && hud.h<=h && abs(int(hud.w*9)-int(hud.h*16))<=8);
+            assert(hud.w<=width && hud.h<=height && abs(int(hud.w*9)-int(hud.h*16))<=8);
             auto a=rr7_scissor(hud,1280,720,{0,0,640,720});
             auto b=rr7_scissor(hud,1280,720,{640,0,640,720});
             assert(a.x+a.w==b.x && b.x+b.w==hud.x+hud.w && a.h==hud.h);

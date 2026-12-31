@@ -1,6 +1,7 @@
 """Assemble an unsigned device IPA with the owner's local game data."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -19,7 +20,17 @@ def required():
     return {name: int(size) for name, size in items}
 
 
-def pack_data(data, partial):
+def disc_files(directory):
+    catalog = directory/'tracks.json'
+    entries = json.loads(catalog.read_text(encoding='utf-8-sig'))['tracks']
+    files = [row['file'] for row in entries]
+    if len(files) != 40 or len(set(files)) != 40 or any(
+            Path(f).name != f or not f.endswith('.wav') for f in files):
+        raise ValueError("Invalid Net Disc 2 manifest")
+    return {APP+'data/Net Disc 2/'+f: directory/f for f in files+['tracks.json']}
+
+
+def pack_data(data, partial, disc=None):
     manifest = required()
     for name, size in manifest.items():
         source = data / name
@@ -29,6 +40,11 @@ def pack_data(data, partial):
         for name in manifest:
             print(name, flush=True)
             out.write(data / name, APP + 'data/' + name)
+
+
+        if disc:
+            for name, path in disc_files(disc).items():
+                out.write(path,name)
 
 
 def add_icons(out, info):
@@ -45,8 +61,10 @@ def add_icons(out, info):
     out.writestr(APP + 'Info.plist', plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
 
 
-def finish(code, partial, destination):
+def finish(code, partial, destination, disc=None):
     expected = {APP+'data/'+name: size for name, size in required().items()}
+    if disc:
+        expected.update({name: path.stat().st_size for name,path in disc_files(disc).items()})
     with zipfile.ZipFile(code) as z, zipfile.ZipFile(partial, 'a') as out:
         if {i.filename: i.file_size for i in out.infolist()} != expected:
             raise ValueError("Incomplete data staging file")
@@ -81,9 +99,10 @@ if __name__ == '__main__':
     parser.add_argument('code', type=Path)
     parser.add_argument('data', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--disc', type=Path, help='Local Net Disc 2 folder with tracks.json and WAVs')
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
     temp = args.output.with_suffix('.ipa.partial')
-    pack_data(args.data, temp)
-    finish(args.code, temp, args.output)
+    pack_data(args.data, temp, args.disc)
+    finish(args.code, temp, args.output, args.disc)

@@ -27,6 +27,18 @@ void SevenLog(const char *format, ...) {
 
 void SevenTick(void) { atomic_fetch_add(&ticks, 1); }
 void SevenDrawable(void) {
+    static double last;
+    static unsigned frames,late,slow;
+    const double now = CACurrentMediaTime();
+    if (last) {
+        late += now-last > .020;
+        slow += now-last > .040;
+        if (++frames == 300) {
+            SevenLog("frame intervals=%u over20ms=%u over40ms=%u",frames,late,slow);
+            frames=late=slow=0;
+        }
+    }
+    last=now;
     if (!atomic_fetch_add(&draws, 1)) SevenLog("first Metal drawable scheduled");
 }
 
@@ -62,7 +74,7 @@ void SevenBeginDiagnostics(void) {
             dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
             dispatch_async(queue, ^{
                 char buf[4096];
-                size_t remaining = 192 * 1024;
+                size_t remaining = 1024 * 1024;
                 ssize_t n;
                 while ((n = read(reader, buf, sizeof(buf))) > 0) {
                     size_t size = MIN(remaining, (size_t)n);
@@ -71,7 +83,7 @@ void SevenBeginDiagnostics(void) {
                 }
                 close(reader);
             });
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC), queue, ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 360 * NSEC_PER_SEC), queue, ^{
                 dup2(saved, STDERR_FILENO);
                 close(saved);
             });

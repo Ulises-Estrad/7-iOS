@@ -259,6 +259,11 @@ if 'SevenDisplay()' not in engine.read_text():
           '/* layoutSubviews owns drawableSize */')
     patch(engine,'static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])', """
 #include "Display.h"
+static int seven_world_displayed;
+static unsigned seven_scene=4;
+void SevenScene(unsigned state) { __atomic_store_n(&seven_scene,state,__ATOMIC_RELEASE); }
+static int seven_menu(void) { return __atomic_load_n(&seven_scene,__ATOMIC_ACQUIRE)==4; }
+int SevenWorldDisplayed(void) { return seven_world_displayed; }
 static int rr7_scanout(u32 loc, u32 offset, u32 w, u32 h) {
     if (loc != RSX_LOCATION_LOCAL || w < 320 || h < 240) return 0;
     for (unsigned i=0;i<8;i++) {
@@ -271,18 +276,20 @@ static int rr7_scanout(u32 loc, u32 offset, u32 w, u32 h) {
 }
 
 static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])""")
-    patch(engine,'    const u32 first = eng_surface_get(', """    if (rr7_scanout(sf.color_location[sel],sf.color_offset[sel],sf.clip_w,sf.clip_h)) {
+    patch(engine,'    const u32 first = eng_surface_get(', """    int display=rr7_scanout(sf.color_location[sel],sf.color_offset[sel],sf.clip_w,sf.clip_h);
+    if (display || (!seven_menu() && rr7_world(sf.color_offset[sel],sf.clip_w,sf.clip_h))) {
         // Latch once per frame, including all color and depth clears.
         static u32 frame;
         static RR7Display d;
         if (frame!=g.frames || !d.width) { frame=g.frames; d=SevenDisplay(); }
-        u32 w=rr7_scale(d.width,d.scale), h=rr7_scale(d.height,d.scale);
+        RR7Rect dim=rr7_target(d,sf.color_offset[sel],sf.clip_w,sf.clip_h,display);
+        u32 w=dim.w,h=dim.h;
         if (d.width && d.height && w<=ENG_MAX_SURFACE_DIM && h<=ENG_MAX_SURFACE_DIM) {
-            static u32 lastW, lastH;
-            if (lastW!=w || lastH!=h) {
+            static u32 lastW[2], lastH[2];
+            if (lastW[display]!=w || lastH[display]!=h) {
                 extern void SevenLog(const char*, ...);
-                SevenLog("render target %ux%u -> %ux%u scale=%u",sf.clip_w,sf.clip_h,w,h,d.scale);
-                lastW=w; lastH=h;
+                SevenLog("%s target %ux%u -> %ux%u",display?"display":"world",sf.clip_w,sf.clip_h,w,h);
+                lastW[display]=w; lastH[display]=h;
             }
             sf.clip_w=w; sf.clip_h=h;
         }
@@ -295,15 +302,19 @@ static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])""")
         patch(engine,key+'sf.clip_w, sf.clip_h);',key+'g.surfaces[targets[0]].w, g.surfaces[targets[0]].h);')
     # A perspective camera keeps its vertical field of view on a wider output.
     # Leave screen-space passes and all offscreen maps in their original space.
-    patch(engine,'    memcpy(g.vp_cb, g.rsx.constants,',"""    if (rs.depth_test && prim!=RSX_PRIMITIVE_QUADS &&
-        rr7_scanout(g.surfaces[target].location,g.surfaces[target].offset,W,H)) {
+    patch(engine,'    memcpy(g.vp_cb, g.rsx.constants,',"""    if (!seven_menu() && rs.depth_test && prim!=RSX_PRIMITIVE_QUADS &&
+        rr7_world(g.surfaces[target].offset,W,H)) {
         const float aspect=(float)g.surfaces[target].w/g.surfaces[target].h;
         if (aspect>16.f/9.f) xf[0]*=(16.f/9.f)/aspect;
         else xf[1]*=aspect/(16.f/9.f);
     }
     memcpy(g.vp_cb, g.rsx.constants,""")
     patch(engine,'    g.be->set_viewport(g.be->user, 0.0f, 0.0f, W, H);',"""    const int scanout = rr7_scanout(g.surfaces[target].location,g.surfaces[target].offset,W,H);
-    const int ui = scanout && prim==RSX_PRIMITIVE_QUADS && !rs.depth_test && rs.blend_enable;
+    rsx_dsp_texture first_tex;
+    rsx_dsp_get_texture(&g.rsx,0,&first_tex);
+    const int camera = scanout && !seven_menu() && first_tex.enabled && first_tex.offset==0x10000;
+    if (camera) seven_world_displayed=1;
+    const int ui = scanout && !camera;
     const RR7Rect view=rr7_view(g.surfaces[target].w,g.surfaces[target].h,ui);
     g.be->set_viewport(g.be->user, view.x, view.y, view.w, view.h);""")
     patch(engine,'u32 sw = g.surfaces[target].w, sh = g.surfaces[target].h;', 'u32 sw = (u32)W, sh = (u32)H;')
@@ -319,12 +330,14 @@ static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])""")
     sd.mipFilter = cfg.mipmaps && d->min_linear ? MTLSamplerMipFilterLinear :
                    !d->mip_present ?""")
     patch(metal,'sd.lodMaxClamp = d->max_lod;', 'sd.lodMaxClamp = cfg.mipmaps && d->min_linear ? 32.f : d->max_lod;')
+    patch(engine,'    g.frames++;','    seven_world_displayed=0;\n    g.frames++;')
     # Apply FXAA once at presentation. Keep depth and resolve samplers untouched.
     start=m.read_text().index('"fragment float4 eng_blit_fs')
     old=m.read_text()[start:m.read_text().index('"fragment float eng_depth_fs',start)]
     patch(metal,old,(Path(__file__).parent/'DisplayShader.inc').read_text())
     patch(metal,'    [e setFragmentTexture:src atIndex:0];\n    [e setFragmentSamplerState:s_eng_point_sampler atIndex:0];',"""    [e setFragmentTexture:src atIndex:0];
-    const unsigned fxaa=SevenDisplay().fxaa;
+    extern int SevenWorldDisplayed(void);
+    const unsigned fxaa=SevenWorldDisplayed() ? SevenDisplay().fxaa : 2u;
     [e setFragmentBytes:&fxaa length:sizeof(fxaa) atIndex:0];""")
 
 # Bring in the Windows event queue and the lifted SPU wait/resume ABI.
@@ -332,10 +345,10 @@ windows = Path(__file__).resolve().parents[1]/'windows'
 lv2 = Path('sdk/runtime/syscalls/lv2_register.c')
 if 'spu_receive_event_service' not in lv2.read_text():
     delta=(windows/'runtime.patch').read_bytes().replace(b'\r\n',b'\n')
-    first=delta.index(b'diff --git a/runtime/spu/spu_channels.c ')
-    stop=delta.index(b'\n@@ ',delta.index(b'\n@@ ',first)+1)
-    subprocess.run(['git','apply','--ignore-space-change'],cwd='sdk',check=True,input=delta[first:stop+1])
     subprocess.run(['git','apply','--ignore-space-change',
+                    '--include=runtime/spu/spu_*.c','--include=runtime/spu/spu_lifted_job.h',
+                    '--include=runtime/spu/spu_workload.h','--include=runtime/spu/spu_coherency.h',
+                    '--include=libs/spurs/*',
                     '--include=runtime/syscalls/lv2_register.c',
                     '--include=runtime/syscalls/sys_event.c',
                     '--include=runtime/syscalls/sys_event.h'],cwd='sdk',check=True,input=delta)
@@ -405,3 +418,68 @@ if 'SevenSaveResult' not in savedata.read_text():
     }
     return CELL_OK;''')
     savedata.write_text(src[:start]+body+src[end:])
+
+# A reserving worker must leave the coherence list before Darwin unmaps its stack.
+coh=Path('sdk/runtime/spu/spu_coherency.c')
+worker=coh.with_name('spu_workload.c')
+if 'seven_worker_exit' not in worker.read_text():
+    patch(coh, """    for (int i = 0; i < SPU_COH_MAX_CTX; i++) {
+        if (s_coh_ctxs[i] == ctx) return;
+        if (s_coh_ctxs[i] == NULL) { s_coh_ctxs[i] = ctx; return; }
+    }""", """    int hole = -1;
+    for (int i = 0; i < SPU_COH_MAX_CTX; i++) {
+        if (s_coh_ctxs[i] == ctx) return;
+        if (!s_coh_ctxs[i] && hole < 0) hole = i;
+    }
+    if (hole >= 0) { s_coh_ctxs[hole] = ctx; return; }""")
+    patch(coh,'{ s_coh_ctxs[i] = NULL; break; }','s_coh_ctxs[i] = NULL;')
+    t=coh.read_text()
+    a=t.index('            static int _n',t.index('void spu_coh_forget_range'))
+    coh.write_text(t[:a]+t[t.index('            s_coh_ctxs[i] = NULL;',a):])
+    patch(worker,'static void* spu_async_thread(void* p) { spu_async_run((spu_async_job*)p); return NULL; }', """
+static void seven_worker_exit(void *unused) {
+    pthread_t self = pthread_self();
+    uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(self);
+    size_t bytes = pthread_get_stacksize_np(self);
+    extern void spu_coh_forget_range(uintptr_t,uintptr_t);
+    if (bytes && top >= bytes) spu_coh_forget_range(top-bytes,top);
+}
+static void* spu_async_thread(void* p) {
+    pthread_cleanup_push(seven_worker_exit, NULL);
+    spu_async_run((spu_async_job*)p);
+    pthread_cleanup_pop(1);
+    return NULL;
+}""")
+    patch(worker,'pthread_attr_setstacksize(&attr, 256u << 20)', 'pthread_attr_setstacksize(&attr, 16u << 20)')
+    patch(worker,'if (prc != 0) return 0;',"""if (prc != 0) {
+        extern void SevenLog(const char*,...);
+        SevenLog("SPU worker creation failed rc=%d",prc);
+        return 0;
+    }""")
+
+# Use the same port order and 7.1 matrix as the Windows mixer.
+if 'seven_mix_output' not in audio.read_text():
+    patch(audio,'CELL_AUDIO_BLOCK_SAMPLES * 4 ? CELL_AUDIO_BLOCK_SAMPLES','CELL_AUDIO_BLOCK_SAMPLES * 8 ? CELL_AUDIO_BLOCK_SAMPLES')
+    src=audio.read_text()
+    start=src.index('            /* If 7.1')
+    end=src.index('            s_mix_buffer[s * 2 + 0]',start)
+    src=src[:start]+"""            if (nch == 8 || nch == 6) {
+                const float center = ld_be_f32(&src[s*nch+2]);
+                const float rearL = nch==8 ? ld_be_f32(&src[s*nch+6]) : 0;
+                const float rearR = nch==8 ? ld_be_f32(&src[s*nch+7]) : 0;
+                left  = left*.707f + .5f*level*(center+ld_be_f32(&src[s*nch+4])+rearL);
+                right = right*.707f + .5f*level*(center+ld_be_f32(&src[s*nch+5])+rearR);
+            }
+""" +src[end:]
+    start=src.index('    /* Clip to [-1.0, 1.0] */',src.index('static void audio_mix_one_block'))
+    end=src.index('\n}',start)
+    src=src[:start]+"""    /* seven_mix_output: limit the combined host music and guest mix once. */
+    extern void rr7_net_disc_mix(float*,uint32_t);
+    rr7_net_disc_mix(s_mix_buffer,CELL_AUDIO_BLOCK_SAMPLES);
+    for (u32 i=0; i<CELL_AUDIO_BLOCK_SAMPLES*2; i++) {
+        const float x=s_mix_buffer[i]*.80f;
+        const float a=__builtin_fabsf(x);
+        s_mix_buffer[i]=!__builtin_isfinite(x) ? 0.f : a<=.8f ? x :
+            __builtin_copysignf(1.f-.04f/(a-.6f),x);
+    }""" +src[end:]
+    audio.write_text(src)

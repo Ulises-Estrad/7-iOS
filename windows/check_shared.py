@@ -27,7 +27,7 @@ def compare(analysis):
     report = json.loads(read(layout / (version + "-coverage.json")))
     if report["binary"] != "10cc8aac9ab995b66ecf22626473a6ac4e35bb67e45daf5838a53263aa887188":
         raise SystemExit("Unexpected reference binary")
-    build = version + report["reference"][:8]
+    build = version
     recipe = read(layout / (build + ".ninja"))
     link = next(line for line in recipe.splitlines() if line.startswith("build layout983/"+build+".exe:"))
     for obj in ["playtestfix1206_3035f942848f__course1074_ship_menu1069_ship_rr7_graphics_menu",

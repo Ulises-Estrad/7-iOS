@@ -20,6 +20,20 @@ static inline unsigned rr7_scale(unsigned dim,unsigned pct) {
     unsigned value = (dim * pct + 50) / 100;
     return value ? value : 1;
 }
+// Only the full-size world attachment participates in resolution scaling.
+static inline int rr7_world(unsigned offset,unsigned w,unsigned h) {
+    return offset==0x10000 && ((w==1280 && h==720) || (w==1920 && h==1080));
+}
+static inline RR7Rect rr7_target(RR7Display d,unsigned offset,unsigned w,unsigned h,int display) {
+    RR7Rect r={0,0,w,h};
+    if (!d.width || !d.height) return r;
+    if (display) { r.w=d.width; r.h=d.height; }
+    else if (rr7_world(offset,w,h)) {
+        r.w=rr7_scale(d.width,d.scale);
+        r.h=rr7_scale(d.height,d.scale);
+    }
+    return r;
+}
 static inline RR7Rect rr7_view(unsigned w,unsigned h,int ui) {
     RR7Rect r={0,0,w,h};
     if (ui) {

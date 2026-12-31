@@ -112,6 +112,8 @@ unit.write_bytes(b'extern "C" void SevenIntro(unsigned);\n' + replace_once(
 for kind in ['adec', 'vdec', 'atrac']:
     name = kind + '_overrides.cpp'
     Path(name).write_text((host / name).read_text())
+with Path('atrac_overrides.cpp').open('a') as decoder:
+    decoder.write('\n#include "rr7_stock_music.inc"\n')
 ff = (host/'ffmpeg9_runtime.h').read_text()
 ff = ff.replace('name=nullptr;', 'name=&::name;')
 start = ff.index('    void load()')
@@ -129,18 +131,50 @@ Path('ffmpeg9_runtime.h').write_text(ff)
 # RR7 BC7C8: publish the actual guest commands and let the ticker read
 # them before DrawThread can overwrite the old bank's linking JUMP.
 unit = Path('ppu/ppu_recomp.cpp_001.cpp')
+import json
+shared = Path(__file__).resolve().parents[1]/'shared'
+for num, hooks in json.loads((shared/'music_hooks.json').read_text()).items():
+    path=Path(f'ppu/ppu_recomp.cpp_{int(num):03d}.cpp')
+    text=path.read_bytes().decode('latin1').replace('\r','')
+    text=replace_once(text,'#include "ppu_recomp.h"', '#include "ppu_recomp.h"\n#include "rr7_net_disc.h"')
+    for fn, changes in hooks.items():
+        marker='void func_'+fn+'(ppu_context* ctx) {'
+        start=text.index(marker)+len(marker)
+        end=text.index('\n}',start)
+        lines=text[start:end].splitlines()
+        for pos,count,body in reversed(changes):
+            lines[pos:pos+count]=body.splitlines()
+        text=text[:start]+'\n'.join(lines)+text[end:]
+    path.write_bytes(text.encode('latin1'))
+
 raw = unit.read_bytes()
+# Windows ready-wait 1037. Read the actual fence again on a due frame.
+start=raw.index(b'loc_000BDC28:')
+line=b'ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0x0);'
+pos=raw.index(line,start)+len(line)
+raw=raw[:pos]+b"""
+        if (!ctx->gpr[0] && (ctx->cr & (2u<<12)) && uint32_t(ctx->gpr[9])==0x20000800u) {
+            const auto limit=std::chrono::steady_clock::now()+std::chrono::milliseconds(1);
+            do {
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+                ctx->gpr[0]=vm_read32(0x20000800u);
+            } while (!ctx->gpr[0] && std::chrono::steady_clock::now()<limit);
+        }""" +raw[pos:]
 anchor = raw.index(b'ctx->lr = 0x000BC848; func_003A7154(ctx);')
 begin = raw.index(b'vm_write32(ctx->gpr[3] + 0x0, ctx->gpr[0]);', anchor)
 label = b'vm_write32(ctx->gpr[11] + 0x0, ctx->gpr[0]);'
 end = raw.index(label, begin) + len(label)
 assert 0 < begin-anchor < 1600 and end-begin < 300
-unit.write_bytes(b"""extern "C" void SevenBeginPut(void);
+unit.write_bytes(b"""#include <chrono>
+#include <thread>
+extern "C" void SevenScene(unsigned);
+extern "C" void SevenBeginPut(void);
 extern "C" int SevenEndPut(unsigned);
 extern "C" void SevenLog(const char *, ...);
 """ + raw[:begin] + b"""{
         const unsigned put = (unsigned)ctx->gpr[0];
         SevenBeginPut();
+        SevenScene(vm_read32(0x103996e4));
         """ + raw[begin:end] + b"""
         int consumed = SevenEndPut(put);
         static unsigned frames, timeouts;
