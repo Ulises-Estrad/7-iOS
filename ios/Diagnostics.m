@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include "Diagnostics.h"
+#include "../shared/Display.h"
 
 extern unsigned ppu_boot_frames_presented(void);
 extern unsigned cellGcm_flip_request_count(void);
@@ -34,7 +35,9 @@ int SevenInitMetal(void) {
     __block int rc = -1;
     SevenLog("initializing Metal");
     dispatch_sync(dispatch_get_main_queue(), ^{
-        rc = rsx_metal_backend_init(1280, 720, "Ridge Racer 7");
+        RR7Display d = SevenDisplay();
+        SevenLog("output=%ux%u resolutionScale=%u", d.width,d.height,d.scale);
+        if (d.width && d.height) rc = rsx_metal_backend_init(d.width,d.height,"Ridge Racer 7");
     });
     SevenLog("Metal init rc=%d", rc);
     return rc;

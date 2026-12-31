@@ -25,7 +25,6 @@ patch(metal, 's_headless = 1;\n        rc = create_offscreen();', '''extern CAMe
         if (s_layer) {
             s_layer.device = s_dev;
             s_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-            s_layer.drawableSize = CGSizeMake(s_width, s_height);
         }
         rc = s_headless ? create_offscreen() : 0;''')
 patch('sdk/CMakeLists.txt', '-msse4.1', '# ARM64 uses the portable path')
@@ -251,3 +250,63 @@ if 'SevenLog("display=' not in engine.read_text():
             }
         }
         g.be->set_scissor(g.be->user, sx, sy, sw, sh);""")
+
+# The host owns presentation dimensions. RSX video modes describe guest
+# coordinates and must never resize the UIKit layer.
+if 'SevenDisplay()' not in engine.read_text():
+    (video/'Display.h').write_bytes((Path(__file__).resolve().parents[1]/'shared/Display.h').read_bytes())
+    patch(metal, 'if (s_layer) s_layer.drawableSize = CGSizeMake((CGFloat)w, (CGFloat)h);',
+          '/* layoutSubviews owns drawableSize */')
+    patch(engine,'static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])', """
+#include "Display.h"
+static int rr7_scanout(u32 loc, u32 offset, u32 w, u32 h) {
+    if (loc != RSX_LOCATION_LOCAL || w < 320 || h < 240) return 0;
+    for (unsigned i=0;i<8;i++) {
+        const eng_display_buffer* d=&g.display_buffers[i];
+        if (d->valid && d->location==loc && d->offset==offset &&
+            d->width==w && d->height==h) return 1;
+    }
+    return 0;
+}
+
+static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])""")
+    patch(engine,'    const u32 first = eng_surface_get(', """    if (rr7_scanout(sf.color_location[sel],sf.color_offset[sel],sf.clip_w,sf.clip_h)) {
+        // Latch once per frame, including all color and depth clears.
+        static u32 frame;
+        static RR7Display d;
+        if (frame!=g.frames || !d.width) { frame=g.frames; d=SevenDisplay(); }
+        u32 w=rr7_scale(d.width,d.scale), h=rr7_scale(d.height,d.scale);
+        if (d.width && d.height && w<=ENG_MAX_SURFACE_DIM && h<=ENG_MAX_SURFACE_DIM) {
+            sf.clip_w=w; sf.clip_h=h;
+        }
+    }
+    const u32 first = eng_surface_get(""")
+    patch(engine,'rt_w > g.width ? rt_w : g.width','rt_w ? rt_w : g.width')
+    patch(engine,'rt_h > g.height ? rt_h : g.height','rt_h ? rt_h : g.height')
+    for spaces in (37,41):
+        key='eng_zdepth_get(sf.zeta_location, sf.zeta_offset,\n'+' '*spaces
+        patch(engine,key+'sf.clip_w, sf.clip_h);',key+'g.surfaces[targets[0]].w, g.surfaces[targets[0]].h);')
+    patch(engine,'    g.be->set_viewport(g.be->user, 0.0f, 0.0f, W, H);',"""    const int scanout = rr7_scanout(g.surfaces[target].location,g.surfaces[target].offset,W,H);
+    const int ui = scanout && prim==RSX_PRIMITIVE_QUADS && !rs.depth_test && rs.blend_enable;
+    const RR7Rect view=rr7_view(g.surfaces[target].w,g.surfaces[target].h,ui);
+    g.be->set_viewport(g.be->user, view.x, view.y, view.w, view.h);""")
+    patch(engine,'u32 sw = g.surfaces[target].w, sh = g.surfaces[target].h;', 'u32 sw = (u32)W, sh = (u32)H;')
+    patch(engine,'        g.be->set_scissor(g.be->user, sx, sy, sw, sh);',"""        RR7Rect clip=rr7_scissor(view,(u32)W,(u32)H,(RR7Rect){sx,sy,sw,sh});
+        if (!clip.w || !clip.h) return;
+        g.be->set_scissor(g.be->user, clip.x,clip.y,clip.w,clip.h);""")
+
+    patch(metal,'#import <Metal/Metal.h>','#import <Metal/Metal.h>\n#include "Display.h"')
+    patch(metal,'    const u64 key = (u64)d->min_linear',"""    RR7Display cfg=SevenDisplay();
+    const u32 aniso=d->min_linear ? cfg.anisotropy : 0;
+    const u64 key = ((u64)aniso << 56) | ((u64)cfg.mipmaps << 55) | (u64)d->min_linear""")
+    patch(metal,'sd.mipFilter = !d->mip_present ?',"""sd.maxAnisotropy = aniso ? aniso : 1;
+    sd.mipFilter = cfg.mipmaps && d->min_linear ? MTLSamplerMipFilterLinear :
+                   !d->mip_present ?""")
+    patch(metal,'sd.lodMaxClamp = d->max_lod;', 'sd.lodMaxClamp = cfg.mipmaps && d->min_linear ? 32.f : d->max_lod;')
+    # Apply FXAA once at presentation. Keep depth and resolve samplers untouched.
+    start=m.read_text().index('"fragment float4 eng_blit_fs')
+    old=m.read_text()[start:m.read_text().index('"fragment float eng_depth_fs',start)]
+    patch(metal,old,(Path(__file__).parent/'DisplayShader.inc').read_text())
+    patch(metal,'    [e setFragmentTexture:src atIndex:0];\n    [e setFragmentSamplerState:s_eng_point_sampler atIndex:0];',"""    [e setFragmentTexture:src atIndex:0];
+    const unsigned fxaa=SevenDisplay().fxaa;
+    [e setFragmentBytes:&fxaa length:sizeof(fxaa) atIndex:0];""")

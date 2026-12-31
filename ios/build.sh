@@ -22,6 +22,8 @@ clang -O2 -pthread ../ios/test_semaphore.c -o test_semaphore
 ./test_semaphore
 clang -O2 -pthread ../ios/test_fifo.c -o test_fifo
 ./test_fifo
+clang++ -std=c++20 -O1 ../shared/test_graphics.cpp -o test_graphics
+./test_graphics
 python3 ../ios/prepare.py
 clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runtime/ppu ../ios/test_memory.c -o test_memory
 ./test_memory
@@ -40,6 +42,8 @@ xcrun vtool -show-build "$app/Seven" | grep -Ei 'platform[[:space:]]+IOS'
 nm "$app/Seven" | grep " _ppu_run$" > /dev/null
 nm "$app/Seven" | grep ' _rsx_metal_backend_init$' > /dev/null
 nm "$app/Seven" | grep ' _SevenPollPads$' > /dev/null
+nm "$app/Seven" | grep ' _SevenGraphicsDraw$' > /dev/null
+nm "$app/Seven" | grep ' _SevenMenuPad$' > /dev/null
 nm "$app/Seven" | grep ' _SevenIntro$' > /dev/null
 test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = 'Ridge Racer 7'
 nm "$app/Seven" | grep ' _spvc_context_create$' > /dev/null

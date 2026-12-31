@@ -1,6 +1,7 @@
 #import <GameController/GameController.h>
 #include "Diagnostics.h"
 #include "SevenPad.h"
+#include "../shared/Display.h"
 
 static NSArray<GCExtendedGamepad *> *pads;
 static void RefreshPads(void) {
@@ -66,6 +67,7 @@ void SevenPollPads(PadHostState *states, int count) {
             s.analog_ly = axis(-g.leftThumbstick.yAxis.value);
             s.analog_rx = axis(g.rightThumbstick.xAxis.value);
             s.analog_ry = axis(-g.rightThumbstick.yAxis.value);
+            if (!i) s.buttons=SevenMenuPad(s.buttons);
             states[i] = s;
         }
     }

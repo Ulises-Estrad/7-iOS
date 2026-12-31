@@ -142,3 +142,15 @@ extern "C" void SevenLog(const char *, ...);
             SevenLog("publication=%u put=%08X consumed=%d timeouts=%u menu=%u",
                      frames, put, consumed, timeouts, (unsigned)vm_read32(0x103996E4));
         }""" + raw[end:])
+
+# Same SWG entry point and text lookup as the Windows guest.
+for number, anchor, redirect in [
+    (2, b'void func_0013A6E4(ppu_context* ctx) {', b'if (SevenGraphicsText(ctx)) return;'),
+    (8, b'if ((!((ctx->cr >> 0) & 2))) goto loc_0036C148;', b'if (SevenGraphicsDraw(ctx)) goto loc_0036C148;'),
+]:
+    path = Path(f'ppu/ppu_recomp.cpp_{number:03d}.cpp')
+    raw = path.read_bytes()
+    assert raw.count(anchor) == 1
+    inc = b'#include "ppu_recomp.h"'
+    decl = b'\nextern "C" bool SevenGraphicsText(ppu_context*);\nextern "C" bool SevenGraphicsDraw(ppu_context*);\n'
+    path.write_bytes(raw.replace(inc, inc + decl, 1).replace(anchor, anchor + b'\n        ' + redirect))

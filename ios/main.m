@@ -6,6 +6,7 @@
 #include <SDL.h>
 #include <unistd.h>
 #include "Diagnostics.h"
+#include "../shared/Display.h"
 extern void SevenConnectControllers(void);
 extern int seven_start(int argc, char **argv);
 
@@ -13,6 +14,17 @@ extern int seven_start(int argc, char **argv);
 @end
 @implementation Screen
 + (Class)layerClass { return CAMetalLayer.class; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (!self.window) return;
+    CGFloat scale = self.window.screen.nativeScale;
+    CGSize size = CGSizeMake(round(self.bounds.size.width*scale),round(self.bounds.size.height*scale));
+    if (size.width<1 || size.height<1) return;
+    CAMetalLayer *layer=(CAMetalLayer *)self.layer;
+    layer.contentsScale=scale;
+    if (!CGSizeEqualToSize(size,layer.drawableSize)) layer.drawableSize=size;
+    SevenOutput((unsigned)size.width,(unsigned)size.height);
+}
 @end
 
 static CAMetalLayer *surface;
@@ -34,6 +46,9 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     self.window.backgroundColor = UIColor.blackColor;
     SevenBeginDiagnostics();
     [self.window makeKeyAndVisible];
+    [screen setNeedsLayout];
+    [screen layoutIfNeeded];
+    SevenGraphicsInit();
     return YES;
 }
 - (void)applicationDidBecomeActive:(UIApplication *)app {
