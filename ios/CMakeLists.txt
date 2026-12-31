@@ -24,13 +24,13 @@ add_executable(Seven MACOSX_BUNDLE Intro.cpp ../shared/Graphics.cpp Graphics.m m
     ${SPU} ${PPU})
 set_target_properties(Seven PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" LINKER_LANGUAGE CXX)
 set_source_files_properties(Graphics.m main.m Diagnostics.m Controller.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-set_source_files_properties(${PPU} PROPERTIES COMPILE_OPTIONS "-O0;-w")
+set_source_files_properties(${PPU} PROPERTIES COMPILE_OPTIONS "-O1;-w")
 set_source_files_properties(${SPU} "${SDK}/runtime/spu/spu_dispatch_mt.c" PROPERTIES COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT COMPILE_OPTIONS "-O1;-w")
 target_compile_options(Seven PRIVATE -ffp-contract=off)
 target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${GUEST}" "${SDK}/libs/video"
     "${SDK}/runtime/ppu" "${SDK}/runtime/spu" "${SDK}/runtime/memory"
     "${SDK}/runtime/syscalls" "${SDK}/runtime/platform")
-target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework GameController" "-framework UIKit" "-framework Metal" "-framework QuartzCore")
+target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework GameController" "-framework UIKit" "-framework AVFoundation" "-framework Metal" "-framework QuartzCore")
 foreach(lib glslang glslang-default-resource-limits SPIRV-Tools-opt SPIRV-Tools
             spirv-cross-c spirv-cross-msl spirv-cross-glsl spirv-cross-core)
     target_link_libraries(Seven PRIVATE "${GUEST}/shaders/lib${lib}.a")

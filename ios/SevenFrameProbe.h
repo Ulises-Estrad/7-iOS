@@ -5,7 +5,7 @@ static unsigned sevenFrames;
 static unsigned seven_sample_frame(void) {
     unsigned n = ++sevenFrames;
     // Consecutive pairs cover both sides of a double-buffered scanout.
-    return n <= 4 || (n <= 2401 && n % 120 <= 1) ? n : 0;
+    return n <= 4 || (n <= 36001 && n % 300 <= 1) ? n : 0;
 }
 
 static void seven_probe(id<MTLCommandBuffer> cb, id<MTLTexture> src, unsigned frame) {

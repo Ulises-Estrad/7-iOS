@@ -16,8 +16,7 @@ static void *ticker(void *arg) {
             if (frames == N) return NULL;
         } else {
             pthread_mutex_unlock(&publication);
-            struct timespec delay = {0, 100000};
-            nanosleep(&delay, NULL);
+            SevenWaitPut();
         }
     }
 }

@@ -5,7 +5,23 @@
 
 static pthread_mutex_t publication = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t consumed = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t published = PTHREAD_COND_INITIALIZER;
 static int pending;
+
+// Guest submits can arrive between vertical blanks. Wake immediately for
+// a fresh bank, with a timed poll for other writes to the FIFO.
+void SevenWaitPut(void) {
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_nsec += 2000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_nsec -= 1000000000L;
+        ++deadline.tv_sec;
+    }
+    pthread_mutex_lock(&publication);
+    if (!pending) pthread_cond_timedwait(&published, &publication, &deadline);
+    pthread_mutex_unlock(&publication);
+}
 static uint32_t publishedPut;
 
 // BC874 publishes PUT, BC880 clears the label that the GPU will signal.
@@ -34,6 +50,7 @@ int SevenEndPut(uint32_t put) {
     }
     publishedPut = put;
     pending = 1;
+    pthread_cond_signal(&published);
     int rc = 0;
     while (pending && !rc)
         rc = pthread_cond_timedwait(&consumed, &publication, &limit);

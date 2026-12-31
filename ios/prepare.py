@@ -264,7 +264,8 @@ static int rr7_scanout(u32 loc, u32 offset, u32 w, u32 h) {
     for (unsigned i=0;i<8;i++) {
         const eng_display_buffer* d=&g.display_buffers[i];
         if (d->valid && d->location==loc && d->offset==offset &&
-            d->width==w && d->height==h) return 1;
+            ((d->width==w && d->height==h) ||
+             (w==1280 && h==720 && d->width==1920 && d->height==1080))) return 1;
     }
     return 0;
 }
@@ -277,6 +278,12 @@ static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])""")
         if (frame!=g.frames || !d.width) { frame=g.frames; d=SevenDisplay(); }
         u32 w=rr7_scale(d.width,d.scale), h=rr7_scale(d.height,d.scale);
         if (d.width && d.height && w<=ENG_MAX_SURFACE_DIM && h<=ENG_MAX_SURFACE_DIM) {
+            static u32 lastW, lastH;
+            if (lastW!=w || lastH!=h) {
+                extern void SevenLog(const char*, ...);
+                SevenLog("render target %ux%u -> %ux%u scale=%u",sf.clip_w,sf.clip_h,w,h,d.scale);
+                lastW=w; lastH=h;
+            }
             sf.clip_w=w; sf.clip_h=h;
         }
     }
@@ -319,3 +326,82 @@ static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])""")
     patch(metal,'    [e setFragmentTexture:src atIndex:0];\n    [e setFragmentSamplerState:s_eng_point_sampler atIndex:0];',"""    [e setFragmentTexture:src atIndex:0];
     const unsigned fxaa=SevenDisplay().fxaa;
     [e setFragmentBytes:&fxaa length:sizeof(fxaa) atIndex:0];""")
+
+# Bring in the Windows event queue and the lifted SPU wait/resume ABI.
+windows = Path(__file__).resolve().parents[1]/'windows'
+lv2 = Path('sdk/runtime/syscalls/lv2_register.c')
+if 'spu_receive_event_service' not in lv2.read_text():
+    delta=(windows/'runtime.patch').read_bytes().replace(b'\r\n',b'\n')
+    first=delta.index(b'diff --git a/runtime/spu/spu_channels.c ')
+    stop=delta.index(b'\n@@ ',delta.index(b'\n@@ ',first)+1)
+    subprocess.run(['git','apply','--ignore-space-change'],cwd='sdk',check=True,input=delta[first:stop+1])
+    subprocess.run(['git','apply','--ignore-space-change',
+                    '--include=runtime/syscalls/lv2_register.c',
+                    '--include=runtime/syscalls/sys_event.c',
+                    '--include=runtime/syscalls/sys_event.h'],cwd='sdk',check=True,input=delta)
+    Path('sdk/runtime/spu/spurs_trace.h').write_bytes((windows/'additions/runtime/spu/spurs_trace.h').read_bytes())
+    patch(lv2,'ctx->rcv_evt_n = 4;', '''ctx->rcv_evt_n = 4;
+                static unsigned firstReply;
+                if (!__atomic_exchange_n(&firstReply,1,__ATOMIC_RELAXED)) {
+                    extern void SevenLog(const char*, ...);
+                    SevenLog("SPU receive_event resumed on queue %u",qid);
+                }''')
+
+# Thread stacks have guard pages *inside* the VM. Don't walk arbitrary
+# guest words (or follow stale back-chain pointers) in a fault reporter.
+if 'SevenLog("guest stack' not in loader.read_text():
+    src=loader.read_text()
+    start=src.index('    /* also show cia/lr',src.index('void ppu_dump_guest_stack(ppu_context* ctx'))
+    end=src.index('\n}',start)
+    loader.write_text(src[:start]+'''    SevenLog("guest stack %s sp=%08X pc=%08X lr=%08X r3=%08X r31=%08X", tag?tag:"?",
+             sp, (unsigned)ctx->cia, (unsigned)ctx->lr, (unsigned)ctx->gpr[3], (unsigned)ctx->gpr[31]);'''+src[end:])
+    patch(loader,'extern "C" void ppu_dump_guest_stack(ppu_context* ctx', 'extern "C" void SevenLog(const char*, ...);\nextern "C" void ppu_dump_guest_stack(ppu_context* ctx')
+
+audio = Path('sdk/libs/audio/cellAudio.c')
+if 'SevenLog("SDL audio' not in audio.read_text():
+    patch(audio,'SDL_PauseAudioDevice(s_sdl_audio_dev, 0);','''SDL_PauseAudioDevice(s_sdl_audio_dev, 0);
+    extern void SevenLog(const char*, ...);
+    SevenLog("SDL audio %d Hz channels=%d samples=%u", have.freq,have.channels,have.samples);''')
+    patch(audio,'printf("[cellAudio] SDL_OpenAudioDevice failed:', '''extern void SevenLog(const char*, ...);
+        SevenLog("audio device error %s",SDL_GetError());
+        printf("[cellAudio] SDL_OpenAudioDevice failed:''')
+    patch(audio,'''        SDL_QueueAudio(s_sdl_audio_dev, stereo_samples,
+                       num_samples * 2 * sizeof(float));''','''        int rc=SDL_QueueAudio(s_sdl_audio_dev, stereo_samples,num_samples*2*sizeof(float));
+        static int logged;
+        if (!logged) for (unsigned i=0;i<num_samples*2;i++) {
+            if (stereo_samples[i]>0.0001f || stereo_samples[i]<-0.0001f) {
+                extern void SevenLog(const char*, ...);
+                SevenLog("first non-silent audio block queued rc=%d",rc);
+                logged=1; break;
+            }
+        }''')
+    src=audio.read_text()
+    start=src.index('        audio_mix_one_block();',src.index('static void* audio_mix_thread_func'))
+    end=src.index('\n    }',start)
+    audio.write_text(src[:start]+'''        const int room=audio_backend_room();
+        if (!room) { audio_backend_wait(); continue; }
+        audio_mix_one_block();
+        audio_backend_submit(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES);
+        audio_notify_event_queues();
+        if (room<0) usleep(5333);'''+src[end:])
+
+# A guest callback may finish without writing any data. Only acknowledge a
+# manual save after a successful nonempty profile file write and completion.
+savedata=Path('sdk/libs/system/cellSaveData.c')
+if 'SevenSaveResult' not in savedata.read_text():
+    src=savedata.read_text()
+    start=src.index('static s32 savedata_execute(')
+    end=src.index('\n}',start)
+    body=src[start:end].replace('    char save_path[1024];','    int written=0;\n    char save_path[1024];')
+    body=body.replace('            exc_size = (u32)exc;', '''            if (exc>0 && (fileSet.fileOperation==CELL_SAVEDATA_FILEOP_WRITE ||
+                          fileSet.fileOperation==CELL_SAVEDATA_FILEOP_WRITE_NOTRUNC) &&
+                (fileSet.fileType==CELL_SAVEDATA_FILETYPE_SECUREFILE ||
+                 fileSet.fileType==CELL_SAVEDATA_FILETYPE_NORMALFILE)) written=1;
+            exc_size = (u32)exc;''')
+    assert 'written=1' in body and body.count('return CELL_OK;')==1
+    body=body.replace('return CELL_OK;', '''if (is_save && written && !strcmp(dirName,"BLJS10001GAME")) {
+        extern void SevenSaveResult(int);
+        SevenSaveResult(1);
+    }
+    return CELL_OK;''')
+    savedata.write_text(src[:start]+body+src[end:])

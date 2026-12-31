@@ -1,5 +1,6 @@
 #include "GraphicsLayout.hpp"
 #include "Display.h"
+#include "SavePage.hpp"
 #include <atomic>
 #include <mutex>
 #include <chrono>
@@ -15,6 +16,13 @@ using namespace rr7;
 #include "GraphicsGuest.inc"
 std::mutex guard;
 GraphicsPage page;
+SavePage save;
+bool showingSave, swallowBack;
+std::atomic<bool> requested_save_page{false};
+thread_local unsigned optionsManager;
+std::atomic<int> manualResult{0};
+uint64_t saveDeadline;
+constexpr unsigned saveHelp=6099200;
 std::atomic<unsigned> dimensions{0}, applied{100};
 unsigned lastButtons, revision, soundCount, sounds[8];
 bool closing;
@@ -35,6 +43,9 @@ rr7_graphics_config unpack(unsigned bits) {
 }
 }
 #include "OfflineMenus.inc"
+extern "C" void SevenOptionsManager(unsigned address) { optionsManager=address; }
+extern "C" void SevenSaveResult(int result) { manualResult=result; }
+extern "C" int SevenApplyReset() { return applyReset(); }
 extern "C" void SevenLoadGraphics(unsigned value) { applied=pack(unpack(value)); }
 extern "C" void SevenOutput(unsigned w,unsigned h) {
     if (w && h && w<=65535 && h<=65535) dimensions=w|(h<<16);
@@ -49,6 +60,18 @@ extern "C" unsigned SevenMenuPad(unsigned held) {
     unsigned pressed=held & ~lastButtons;
     lastButtons=held;
     if (!active(now)) return held;
+    if (showingSave) {
+        if (!(held&cancel)) swallowBack=false;
+        if (!closing && pressed) {
+            closing=save.input(pressed);
+            if (!closing) {
+                if (pressed&cancel) swallowBack=true;
+                if (soundCount<8) sounds[soundCount++]=(pressed&cancel)?1:(pressed&confirm)?0:4;
+                ++revision;
+            }
+        }
+        return swallowBack ? 0 : held&cancel;
+    }
     if (pressed & cancel) closing=true;
     if (!closing && page.input(held,pressed,now,[](OptionSound s) {
         if (soundCount<8) sounds[soundCount++]=unsigned(s);
@@ -69,7 +92,11 @@ extern "C" bool SevenGraphicsDraw(ppu_context* ctx) {
         vm_read32(resource+0x7c)!=0x17f78) return false;
     std::unique_lock lock(guard);
     auto now=millis();
-    if (!active(now)) {
+    if (!active(now) || showingSave!=requested_save_page.load()) {
+        showingSave=requested_save_page.load();
+        swallowBack=false;
+        save={};
+        save.reset=fs::is_regular_file(resetMarker);
         page={};
         page.selected=unpack(applied);
         page.fixed_window=true;
@@ -78,26 +105,48 @@ extern "C" bool SevenGraphicsDraw(ppu_context* ctx) {
         ++revision;
     }
     lastSeen=now;
+    const bool issue=showingSave && save.issue;
+    if (issue) {
+        save.issue=false;
+        manualResult=optionsManager ? 0 : -1;
+        saveDeadline=now+10000;
+    }
+    if (showingSave && save.busy && (manualResult || now>saveDeadline)) {
+        save.busy=false;
+        save.status=manualResult>0 ? "Game data saved." : "Save could not be verified.";
+        ++revision;
+    }
     unsigned pending[8],count=soundCount;
     std::copy_n(sounds,count,pending);
     soundCount=0;
     lock.unlock();
     for (unsigned i=0;i<count;++i) call_guest(ctx,func_001AAF28,pending[i]);
+    if (issue && optionsManager) {
+        ppu_context call=*ctx;
+        call.gpr[4]=1200;
+        call.gpr[5]=0;
+        call_guest(&call,func_001BF42C,optionsManager);
+    }
     // Keep the stock page title, transition and help strip.
     return false;
 }
 static constexpr unsigned helpBase=6099100;
 extern "C" unsigned SevenGraphicsHelpKey(unsigned id) {
+    if (id==6008001 && requested_save_page) return 6099050;
     if (id!=6008005) return id;
     std::lock_guard lock(guard);
+    if (requested_save_page) return saveHelp+save.helpRow();
     return helpBase+(page.status ? (page.focused==reset_row ? 8 : 9) : page.focused);
 }
 extern "C" bool SevenGraphicsText(ppu_context* ctx) {
     const unsigned id=SevenGraphicsHelpKey(ctx->gpr[4]);
+    const bool saveTip=id>=saveHelp && id<saveHelp+7;
     const bool help=id>=helpBase && id<helpBase+10;
     const char *text=nullptr;
-    bool scroll=help;
+    bool scroll=help || saveTip;
     switch (id) {
+        case 6001010: case 6099050: text="Save"; break;
+        case 6001023: case 2001022: text="Save game data or delete progress, replays or ghosts."; scroll=true; break;
         case 6001006: case 6008001: text="Graphics"; break;
         case 6001015: text="Adjust rendering and display settings."; scroll=true; break;
         case 2001005: case 3000003: case 14008006: text="TIME ATTACK"; break;
@@ -112,7 +161,12 @@ extern "C" bool SevenGraphicsText(ppu_context* ctx) {
                 (id>=6010018 && id<=6010035) || (id>=6010038 && id<=6010045) ||
                 id==9001004 || id==10001003 || id==10001005 || id==10001006 ||
                 id==10003002 || id==10003006) text="";
-            else if (!help) return false;
+            else if (!help && !saveTip) return false;
+    }
+    if (saveTip) {
+        unsigned row=id-saveHelp;
+        text=row<4 ? SavePage::tips[row] : row==4 ? "Select a replay to delete." :
+             row==5 ? "Select a ghost to delete." : "Choose YES to confirm or NO to go back.";
     }
     if (help) {
         GraphicsPage row;
@@ -122,7 +176,7 @@ extern "C" bool SevenGraphicsText(ppu_context* ctx) {
     }
     // Stable guest strings. No allocations per frame and no writes into the text bank.
     static std::mutex strings;
-    static std::array<std::pair<std::string_view,uint32_t>,32> cache;
+    static std::array<std::pair<std::string_view,uint32_t>,64> cache;
     std::lock_guard lock(strings);
     for (auto& [label,addr]: cache) {
         if (!addr) {
@@ -142,7 +196,11 @@ extern "C" unsigned SevenGraphicsRevision(void) {
 }
 extern "C" void SevenGraphicsPixels(uint8_t* pixels,unsigned density) {
     GraphicsPage snapshot;
-    {std::lock_guard lock(guard); snapshot=page;}
+    {
+        std::lock_guard lock(guard);
+        if (showingSave) {save.draw({pixels,960*4*density,int(density)});return;}
+        snapshot=page;
+    }
     const auto d=SevenDisplay();
     char size[32];
     std::snprintf(size,sizeof(size),"%u x %u",d.width,d.height);

@@ -46,6 +46,9 @@ nm "$app/Seven" | grep ' _rsx_metal_backend_init$' > /dev/null
 nm "$app/Seven" | grep ' _SevenPollPads$' > /dev/null
 nm "$app/Seven" | grep ' _SevenGraphicsDraw$' > /dev/null
 nm "$app/Seven" | grep ' _SevenMenuPad$' > /dev/null
+nm "$app/Seven" | grep ' _SevenSaveResult$' > /dev/null
+nm "$app/Seven" | grep ' _SevenWaitPut$' > /dev/null
+nm "$app/Seven" | grep ' _g_spu_stop_service_hook$' > /dev/null
 nm "$app/Seven" | grep ' _SevenIntro$' > /dev/null
 test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = 'Ridge Racer 7'
 nm "$app/Seven" | grep ' _spvc_context_create$' > /dev/null

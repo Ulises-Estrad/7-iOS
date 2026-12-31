@@ -4,6 +4,7 @@ Use the original analysis directory, not a copy of the packaged executable.
 Only read source files. A missing reference fails the check.
 """
 import argparse
+import json
 from pathlib import Path
 
 shared = Path(__file__).resolve().parents[1] / "shared"
@@ -22,6 +23,20 @@ def compare(analysis):
     layout = analysis / "display_layout983"
     scale = analysis / "display_scale974" / "scale"
     windows = read(layout / "playtestfix1206_3035f942848f__course1074_ship_menu1069_ship_rr7_graphics_menu.cpp")
+    version = "playtestreflection-fixed-view-split-rows1228"
+    report = json.loads(read(layout / (version + "-coverage.json")))
+    if report["binary"] != "10cc8aac9ab995b66ecf22626473a6ac4e35bb67e45daf5838a53263aa887188":
+        raise SystemExit("Unexpected reference binary")
+    build = version + report["reference"][:8]
+    recipe = read(layout / (build + ".ninja"))
+    link = next(line for line in recipe.splitlines() if line.startswith("build layout983/"+build+".exe:"))
+    for obj in ["playtestfix1206_3035f942848f__course1074_ship_menu1069_ship_rr7_graphics_menu",
+                "playtestreflection-fixed-view-combined1212_e3580d036ceb_ship_results1085_ship_menu1069_ship_rr7_net_disc",
+                "results1085_ship_menu1069_ship_ppu_recomp_003",
+                "playtestreflection-fixed-view-audio-transfer1213-resample-ordered_ppu_recomp_008"]:
+        if "layout983/"+obj+".obj " not in link:
+            raise SystemExit("Reference recipe changed: "+obj)
+    print("PASS: matched split-rows1228 tested binary ID and source recipe")
     graphics = read(shared / "Graphics.hpp")
     windows_ui = read(layout / "local_profile1115_layout.inc")
     ui = read(shared / "GraphicsLayout.hpp")

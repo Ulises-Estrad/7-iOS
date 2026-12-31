@@ -86,11 +86,18 @@ s = replace_once(s, '    CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL,
         return 4;
     }
     SevenLog("dispatching entry 0x%08X", entry);""")
+s = replace_once(s, '        Sleep(4);', '        SevenWaitPut();')
+s = replace_once(s, 'ULONGLONG next_tick = GetTickCount64();',
+                 'ULONGLONG next_tick = GetTickCount64(); unsigned phase=0;')
+s = replace_once(s, 'next_tick += 16;', 'next_tick += (++phase%3) ? 17 : 16;')
+s = replace_once(s, 'fired < 240','fired < 3')
+s = replace_once(s, 'fired >= 240) next_tick = now;', 'fired >= 3) next_tick = now+17;')
 Path('boot.cpp').write_text("""#include <sys/mman.h>
 #include <atomic>
 extern "C" void SevenLog(const char *, ...);
 extern "C" int SevenInitMetal(void);
 extern "C" void SevenTick(void);
+extern "C" void SevenWaitPut(void);
 extern "C" void ppu_gcm_pump(void);
 extern "C" void cellGame_init_from_paramsfo(const char *);
 """ + s)
@@ -138,7 +145,7 @@ extern "C" void SevenLog(const char *, ...);
         int consumed = SevenEndPut(put);
         static unsigned frames, timeouts;
         ++frames;
-        if ((!consumed && ++timeouts <= 3) || frames == 1 || (frames <= 2700 && frames % 120 == 0))
+        if ((!consumed && ++timeouts <= 3) || frames == 1 || (frames <= 36000 && frames % 300 == 0))
             SevenLog("publication=%u put=%08X consumed=%d timeouts=%u menu=%u",
                      frames, put, consumed, timeouts, (unsigned)vm_read32(0x103996E4));
         }""" + raw[end:])
@@ -167,7 +174,7 @@ def hook(number, declarations, replacements):
 
 hook(3, 'extern "C" unsigned SevenGraphicsHelpKey(unsigned);', [
     ('ctx->lr = 0x001AAA48; func_0040B74C(ctx); DRAIN_TRAMPOLINE(ctx);',
-     'if (uint32_t(ctx->gpr[3])==6008005) ctx->gpr[3]=SevenGraphicsHelpKey(6008005);')])
+     'ctx->gpr[3]=SevenGraphicsHelpKey(uint32_t(ctx->gpr[3]));')])
 hook(8, 'void rr7_single_player_swg(ppu_context*);', [
     ('void func_0036C520(ppu_context* ctx) {','rr7_single_player_swg(ctx);')])
 hook(7, '''void rr7_single_player_push(ppu_context*);
@@ -196,3 +203,26 @@ for name, down in [('func_0036AF64','true'),('func_0036AFA8','false')]:
         return;''')
     text=text[:start]+part+text[end:]
 path.write_bytes(text.encode('latin1'))
+
+hook(3, 'extern "C" void SevenOptionsManager(unsigned);', [
+    ('void func_001BF42C(ppu_context* ctx) {',
+     'if (ctx->lr==0x00288A50) SevenOptionsManager(uint32_t(ctx->gpr[3]));')])
+
+# The slot table constructed at 38FC2C has parallel 0x190, 0x90 and
+# 0x60 arrays. Validate the index *before* multiplying it at 38F840.
+hook(8, 'extern "C" void SevenLog(const char*, ...);', [
+    ('void func_0038ECA0(ppu_context* ctx) {', '''{
+        const unsigned index=unsigned(ctx->gpr[3]);
+        const unsigned manager=vm_read32(ctx->gpr[2]-0x6B9C);
+        const unsigned count=manager ? vm_read32(manager+0x68) : 0;
+        const unsigned base=manager ? vm_read32(manager+0xB0) : 0;
+        const unsigned data=manager ? vm_read32(manager+0xB8) : 0;
+        if (index>=count || !base || !data || index>=0x10000u ||
+            !vm_read32(base+index*0x190+0x188)) {
+            static unsigned logged;
+            if (__atomic_fetch_add(&logged,1,__ATOMIC_RELAXED)<8)
+                SevenLog("invalid event slot index=%u count=%u table=%08X data=%08X",index,count,base,data);
+            ctx->gpr[3]=uint64_t(-2);
+            return;
+        }
+        }''')])

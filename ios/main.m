@@ -2,6 +2,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <Metal/Metal.h>
 
+#import <AVFoundation/AVFoundation.h>
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <unistd.h>
@@ -103,6 +104,8 @@ CAMetalLayer *SevenLayer(void) { return surface; }
         SevenLog("save folder error: %s", error ? error.localizedDescription.UTF8String : strerror(errno));
         return;
     }
+    extern int SevenApplyReset(void);
+    if (!SevenApplyReset()) SevenLog("could not complete pending progress reset");
     setenv("PS3_VFS_ROOT", data.fileSystemRepresentation, 1);
     setenv("PS3_DEV_FLASH", [data stringByAppendingPathComponent:@"dev_flash"].fileSystemRepresentation, 1);
     setenv("RR7_FONT_DIR", [data stringByAppendingPathComponent:@"dev_flash/data/font"].fileSystemRepresentation, 1);
@@ -110,6 +113,12 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     setenv("GCM_FIFO_STRICT", "1", 1);
     SevenLog("data ready, initializing SDL");
     SDL_SetMainReady();
+    SDL_SetHint("SDL_AUDIO_CATEGORY", "playback");
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    NSError *audioError = nil;
+    if (![session setCategory:AVAudioSessionCategoryPlayback error:&audioError] ||
+        ![session setActive:YES error:&audioError])
+        SevenLog("audio session error %s",audioError.localizedDescription.UTF8String);
     if (SDL_Init(SDL_INIT_AUDIO) < 0) {
         SevenLog("SDL initialization: %s", SDL_GetError());
     }

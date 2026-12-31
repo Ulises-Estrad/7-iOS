@@ -15,7 +15,7 @@ static double began;
 static atomic_uint messages, draws, ticks;
 
 void SevenLog(const char *format, ...) {
-    if (atomic_fetch_add(&messages, 1) >= 256) return;
+    if (atomic_fetch_add(&messages, 1) >= 1024) return;
     char buf[512];
     va_list args;
     va_start(args, format);
@@ -81,7 +81,7 @@ void SevenBeginDiagnostics(void) {
         }
         close(writer);
     }
-    for (int i = 1; i <= 90; i += i < 10 ? 1 : 5) {
+    for (int i = 1; i <= 600; i += i < 10 ? 1 : 5) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * NSEC_PER_SEC),
                        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             SevenLog("ticks=%u flips=%u presented=%u drawables=%u", atomic_load(&ticks),

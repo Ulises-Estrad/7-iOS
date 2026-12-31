@@ -25,6 +25,12 @@ void func_003FF7B4(ppu_context* c) {
     c->gpr[3]=nextText;
     nextText+=length;
 }
+static bool dispatched;
+void func_001BF42C(ppu_context* c) {
+    assert(c->gpr[3]==0x9200 && c->gpr[4]==1200 && !c->gpr[5]);
+    dispatched=true;
+    SevenSaveResult(1);
+}
 void func_001AAF28(ppu_context* c) {sound=c->gpr[3];}
 int main() {
 #ifdef _WIN32
@@ -68,5 +74,20 @@ int main() {
     assert(vm_read32(ctx.gpr[3])==8); // Latin font selector, G
     assert(SevenMenuPad(cancel)==cancel && !SevenGraphicsRevision());
     SevenLoadGraphics(stored); assert(SevenDisplay().scale==99);
+    ctx.gpr[3]=0x1000;
+    requested_save_page=true;
+    SevenOptionsManager(0x9200);
+    SevenGraphicsDraw(&ctx);
+    assert(SevenGraphicsHelpKey(6008001)==6099050);
+    SevenMenuPad(0);SevenMenuPad(confirm);
+    SevenGraphicsDraw(&ctx);
+    assert(dispatched && save.busy);
+    SevenGraphicsDraw(&ctx);
+    assert(!save.busy && std::string_view(save.status)=="Game data saved.");
+    SevenMenuPad(0);SevenMenuPad(down);SevenMenuPad(0);SevenMenuPad(confirm);
+    assert(save.ask && !save.yes);
+    assert(!SevenMenuPad(cancel) && !save.ask && !SevenMenuPad(cancel));
+    SevenMenuPad(0);assert(SevenMenuPad(cancel)==cancel);
+    puts("PASS: manual save dispatch, results and cancellation");
     puts("PASS: guest page, help keys, sound, held Confirm, Apply, persistence and Back");
 }

@@ -417,6 +417,8 @@ void rr7_single_player_swg(ppu_context* ctx)
                 replace_word(resource, 0xd45c, 0x4b, 0x42);
             }
             if (i == sidebar_menu) compact_side_bar(resource);
+            if (i==14) replace_word(resource,0x1598,10,0xffffffffu);
+            if (i==options_sequence) replace_word(resource,0xbeec,0x5f,0xba);
             // Keep the stock Options chrome and hide the retired Rating Filter list.
             if (i == graphics_menu) {
                 set_y(resource, 0x765, -2000);
@@ -479,6 +481,8 @@ void rr7_single_player_push(ppu_context* ctx)
         if (!menu.resource || offset < asset.bytecode_begin || offset >= asset.bytecode_end) continue;
         if (!i) {
             ctx->gpr[3] = change_main_operand(menu, offset, value);
+        } else if (i==options_sequence && value==1 && (offset==0xbef4 || offset==0xbd48)) {
+            requested_save_page.store(offset==0xbef4);
         } else if (i==17 && offset==0x12838 && value==2) {
             // Only the direct Arcade/Time Attack return executes this fragment.
             call_guest(ctx,func_001AAF28,1);
