@@ -14,7 +14,7 @@ permissions:
   contents: write
 jobs:
   device:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -39,6 +39,16 @@ jobs:
           key: ${{ steps.shaders.outputs.cache-primary-key }}
       - name: Build and validate arm64
         run: bash ios/build.sh
+      - name: Retain validated runtime if publication fails
+        uses: actions/upload-artifact@v4
+        with:
+          name: seven-ios-code
+          path: |
+            7-iOS-code.ipa
+            ios.sha256
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - name: Publish unsigned runtime
         env:
           GH_TOKEN: ${{ github.token }}
