@@ -30,9 +30,17 @@ To rebuild the code package run bash ios/build.sh on a Mac with Xcode, CMake and
 
 ### iPhone startup and controls
 
-Build 2 displays Ridge Racer 7 on the Home Screen. Use the same signing identity and bundle ID when updating to preserve the app container. The screen stays black until the game presents an image. Three startup logo timelines call their original completion scripts early. Rating, save prompts and title input are unchanged.
+The Home Screen name is Ridge Racer 7. Use the same signing identity and bundle ID when updating to preserve the app container. The screen stays black until the game presents an image. Three startup logo timelines call their original completion scripts early. Rating, save prompts and title input are unchanged.
 
 DualSense Options sends Start. Create/Share or a touchpad click sends Select. The four face buttons, D-pad, shoulders, triggers, stick axes and stick clicks follow the corresponding PlayStation controls.
+
+### Windows behavior on iPhone
+
+The measured Windows version is the reference for game behavior. Keep game rules, menu text, controller actions and settings portable. Platform code supplies display dimensions, rendering, input devices, audio and storage. The Windows release remains the original measured executable.
+
+Build 8 uses the Windows Graphics fields, font and layout in `shared/`. Open Options > Graphics. Resolution Scale defaults to 100% and changes in 1% steps between 25% and 200%. Apply commits changes. Reset Defaults stages the original settings until Apply. Back discards unapplied changes. On a fixed display, Window Mode reads Borderless and Output Size reports the screen pixels. The guest video mode and offscreen textures keep their own dimensions. The shared page composites at output resolution. Guest HUD draws still share the game render target.
+
+The offline main menu, controller presets and direct Arcade and Time Attack navigation use the Windows guest script changes. Run `python windows/check_shared.py <path-to-Work/analysis>` with the measured build sources to check the extracted code. The build also tests simulated guest input and rendering math. These checks do not test the physical display, Metal shader output or the full menu flow. The custom Windows profile editor, replay and ghost management, AV Player picker, results actions and audio optimizations still need separate integration and hardware testing.
 
 ### Read diagnostics over USB
 
@@ -44,4 +52,4 @@ Connect one unlocked iPhone and trust the PC in Apple Devices. Launch the app. R
 
 The first two commands read the current or previous launch from Documents over USB file sharing. The third listens for live RR7 messages for 90 seconds. Start the listener before launching the game. If iOS filters live messages, read the saved log. Use --wait 120 to wait for the connection or --out filename.log to save a new local copy. Do not post logs without reviewing them.
 
-A nonzero Metal result means graphics initialization failed. If ticks increase with no flips, the game has not requested its first frame. If flips increase with no drawables, inspect Metal presentation. A scheduled drawable alone cannot prove that the correct image appeared. Logs are bounded and rotated on launch.
+A nonzero Metal result means graphics initialization failed. If ticks increase with no flips, the game has not requested its first frame. If flips increase with no drawables, inspect Metal presentation. A scheduled drawable alone cannot prove that the correct image appeared. Logs are bounded and rotated on launch. Compare output and resolutionScale against source dimensions. Consecutive frame samples cover both display buffers. displayDraws counts work bound to the selected target, visibleDraws counts draws passing the visibility test, and peak and lit measure seven sampled scanlines before presentation. A nonzero sample still needs a visual check on the device.
