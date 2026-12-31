@@ -118,3 +118,27 @@ ff = ff[:start] + '''    void load() {
 };
 ''' + ff[end:]
 Path('ffmpeg9_runtime.h').write_text(ff)
+
+# RR7 BC7C8: publish the actual guest commands and let the ticker read
+# them before DrawThread can overwrite the old bank's linking JUMP.
+unit = Path('ppu/ppu_recomp.cpp_001.cpp')
+raw = unit.read_bytes()
+anchor = raw.index(b'ctx->lr = 0x000BC848; func_003A7154(ctx);')
+begin = raw.index(b'vm_write32(ctx->gpr[3] + 0x0, ctx->gpr[0]);', anchor)
+label = b'vm_write32(ctx->gpr[11] + 0x0, ctx->gpr[0]);'
+end = raw.index(label, begin) + len(label)
+assert 0 < begin-anchor < 1600 and end-begin < 300
+unit.write_bytes(b"""extern "C" void SevenBeginPut(void);
+extern "C" int SevenEndPut(unsigned);
+extern "C" void SevenLog(const char *, ...);
+""" + raw[:begin] + b"""{
+        const unsigned put = (unsigned)ctx->gpr[0];
+        SevenBeginPut();
+        """ + raw[begin:end] + b"""
+        int consumed = SevenEndPut(put);
+        static unsigned frames, timeouts;
+        ++frames;
+        if ((!consumed && ++timeouts <= 3) || frames == 1 || (frames <= 2700 && frames % 120 == 0))
+            SevenLog("publication=%u put=%08X consumed=%d timeouts=%u menu=%u",
+                     frames, put, consumed, timeouts, (unsigned)vm_read32(0x103996E4));
+        }""" + raw[end:])

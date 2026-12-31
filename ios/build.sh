@@ -20,6 +20,8 @@ if [ ! -f media/lib/libavcodec.a ]; then
 fi
 clang -O2 -pthread ../ios/test_semaphore.c -o test_semaphore
 ./test_semaphore
+clang -O2 -pthread ../ios/test_fifo.c -o test_fifo
+./test_fifo
 python3 ../ios/prepare.py
 clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runtime/ppu ../ios/test_memory.c -o test_memory
 ./test_memory

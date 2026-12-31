@@ -143,3 +143,41 @@ if stub in source:
     loader.write_text(source[:start] + '    /* 352 uses the registered live memory totals. */\n' + source[end:])
 assert 'find_gap_locked(' in memory.read_text()
 assert 'case 352:' not in loader.read_text()
+
+# Keep the guest's PUT and label stores paired with a ticker-owned drain.
+video = Path('sdk/libs/video')
+for header in ['SevenFifo.h', 'SevenFrameProbe.h']:
+    (video/header).write_bytes((Path(__file__).parent/header).read_bytes())
+gcm = video/'cellGcmSys.c'
+if '#include "SevenFifo.h"' not in gcm.read_text():
+    patch(gcm, 'void cellGcm_rsx_process_fifo(void)\n{', """#include "SevenFifo.h"
+void cellGcm_rsx_process_fifo(void)
+{
+    pthread_mutex_lock(&publication);""")
+    patch(gcm, '    ReleaseSRWLockExclusive(&s_gcm_fifo_lock);',
+          """    ReleaseSRWLockExclusive(&s_gcm_fifo_lock);
+    SevenDrainFinished(s_fifo_getoff);""")
+
+# The HLE flip request names a buffer even when there was no 0xE944 flip.
+patch(metal, 'if (s_eng_active) { rsx_draw_engine_present(); return; }', """if (s_eng_active) {
+        extern u32 cellGcmGetCurrentDisplayBufferId(void);
+        rsx_draw_engine_present_buffer(cellGcmGetCurrentDisplayBufferId());
+        return;
+    }""")
+patch(metal, '    return src.sample(s, i.uv);', '    return float4(src.sample(s, i.uv).rgb, 1.0);')
+if '#include "SevenFrameProbe.h"' not in m.read_text():
+    patch(metal, 'static void eng_encode_and_commit(id<MTLTexture> present_dst)\n{',
+          '#include "SevenFrameProbe.h"\nstatic void eng_encode_and_commit(id<MTLTexture> present_dst)\n{')
+    patch(metal, '        if (present_dst && dst) eng_blit_to_display(cb, present_dst, dst);',
+          """        if (present_dst && dst) {
+            eng_blit_to_display(cb, present_dst, dst);
+            seven_probe(cb, present_dst);
+        }""")
+engine = video/'rsx_draw_engine.c'
+if 'SevenLog(' not in engine.read_text():
+    patch(engine, '    g.last_present_surface = target;', """    if (g.frames < 4 || (g.frames < 2700 && (g.frames+1)%60 == 0)) {
+        extern void SevenLog(const char *, ...);
+        SevenLog("scan=%u buffer=%u offset=%08X draws=%u surfaces=%u",
+                 g.frames+1, buffer_id, g.surfaces[target].offset, g.guest_draws, g.n_surfaces);
+    }
+    g.last_present_surface = target;""")
