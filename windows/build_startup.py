@@ -6,7 +6,8 @@ import sys
 work = Path(sys.argv[1]).resolve()
 layout = work/'analysis/display_layout983'
 build = layout.parent/'display_scale974/build'
-recipe = 'playtestreflection-fixed-view-split-rows1228'
+# Keep the preview-specific paint cancel and Industrial Drive fixes.
+recipe = 'playtest-current-audio1213'
 unit = 'results1085_ship_menu1069_ship_ppu_recomp_003'
 intro = Path(__file__).resolve().parents[1]/'shared/Intro.cpp'
 ninja = work/'toolkit/python-build-tools/bin/ninja.exe'
