@@ -25,6 +25,8 @@ clang -O2 -pthread ../ios/test_fifo.c -o test_fifo
 python3 ../ios/prepare.py
 clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runtime/ppu ../ios/test_memory.c -o test_memory
 ./test_memory
+clang -O1 -Isdk/include -Isdk/libs/video ../ios/test_video.c -o test_video
+./test_video
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I. -fobjc-arc -fsyntax-only ../ios/Controller.m ../ios/Diagnostics.m
 python3 ../ios/guest.py
 cmake -S ../ios -B device -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY

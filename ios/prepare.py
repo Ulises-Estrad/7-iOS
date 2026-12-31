@@ -146,6 +146,13 @@ assert 'case 352:' not in loader.read_text()
 
 # Keep the guest's PUT and label stores paired with a ticker-owned drain.
 video = Path('sdk/libs/video')
+# Match the Windows port's guest video ABI. The platform defaults to 720p.
+if 'ksvList' not in (video/'cellVideoOut.h').read_text():
+    subprocess.run(['git', 'apply', '--include=libs/video/cellVideoOut.c',
+                    '--include=libs/video/cellVideoOut.h',
+                    str(Path(__file__).resolve().parents[1]/'windows/runtime.patch')],
+                   cwd='sdk', check=True)
+
 for header in ['SevenFifo.h', 'SevenFrameProbe.h']:
     (video/header).write_bytes((Path(__file__).parent/header).read_bytes())
 gcm = video/'cellGcmSys.c'
@@ -166,18 +173,81 @@ patch(metal, 'if (s_eng_active) { rsx_draw_engine_present(); return; }', """if (
     }""")
 patch(metal, '    return src.sample(s, i.uv);', '    return float4(src.sample(s, i.uv).rgb, 1.0);')
 if '#include "SevenFrameProbe.h"' not in m.read_text():
-    patch(metal, 'static void eng_encode_and_commit(id<MTLTexture> present_dst)\n{',
-          '#include "SevenFrameProbe.h"\nstatic void eng_encode_and_commit(id<MTLTexture> present_dst)\n{')
+    patch(metal, 'static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)\n{',
+          """#include "SevenFrameProbe.h"
+static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage,
+                               id<MTLTexture> display, unsigned sample)
+{
+    // One slot per draw. Keep the queries off the hot path on normal frames.
+    const unsigned count = s_eng_rec_count;
+    id<MTLBuffer> visibility = nil;
+    unsigned selected = 0, other = 0, textured = 0;
+    if (sample && sample >= 120 && sample <= 601 && count) {
+        visibility = [s_dev newBufferWithLength:8*count options:MTLResourceStorageModeShared];
+        if (visibility) memset(visibility.contents, 0, 8*count);
+    }""")
+    patch(metal, '        eng_encode_records(cb, stage);', """        unsigned sample = drawable ? seven_sample_frame() : 0;
+        eng_encode_records(cb, stage, present_dst, sample);""")
+    patch(metal, '        if (!attach) {\n            rp.renderTargetWidth', """        if (visibility) rp.visibilityResultBuffer = visibility;
+        if (!attach) {
+            rp.renderTargetWidth""")
+    patch(metal, '            eng_encode_draw(enc, &s_eng_rec[i], stage);', """            if (visibility && attach) {
+                if (tex[0] == display) {
+                    ++selected;
+                    textured += s_eng_rec[i].tex[0] != 0;
+                    [enc setVisibilityResultMode:MTLVisibilityResultModeBoolean offset:8*i];
+                } else if (tex[0].height >= 240) {
+                    ++other;
+                }
+            }
+            eng_encode_draw(enc, &s_eng_rec[i], stage);""")
+    patch(metal, '        [enc endEncoding];\n    }\n}\n\n/* Put a surface', """        [enc endEncoding];
+    }
+    if (visibility) {
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+            if (done.status != MTLCommandBufferStatusCompleted) return;
+            const uint64_t *slots = (const uint64_t *)visibility.contents;
+            unsigned hits = 0;
+            for (unsigned k=0; k<count; ++k) hits += slots[k] != 0;
+            SevenLog("frame=%u displayDraws=%u textured=%u otherLarge=%u visibleDraws=%u",
+                     sample, selected, textured, other, hits);
+        }];
+    }
+}
+
+/* Put a surface""")
     patch(metal, '        if (present_dst && dst) eng_blit_to_display(cb, present_dst, dst);',
           """        if (present_dst && dst) {
             eng_blit_to_display(cb, present_dst, dst);
-            seven_probe(cb, present_dst);
+            if (sample) seven_probe(cb, present_dst, sample);
         }""")
 engine = video/'rsx_draw_engine.c'
 if 'SevenLog(' not in engine.read_text():
-    patch(engine, '    g.last_present_surface = target;', """    if (g.frames < 4 || (g.frames < 2700 && (g.frames+1)%60 == 0)) {
+    patch(engine, '    g.last_present_surface = target;', """    if (g.frames < 4 || (g.frames < 2401 && (g.frames+1)%120 <= 1)) {
         extern void SevenLog(const char *, ...);
         SevenLog("scan=%u buffer=%u offset=%08X draws=%u surfaces=%u",
                  g.frames+1, buffer_id, g.surfaces[target].offset, g.guest_draws, g.n_surfaces);
     }
     g.last_present_surface = target;""")
+
+# Record display registration and a few screen-sized draws, even when the
+# general SDK log is full. Avoid printing user input, geometry or shader text.
+if 'SevenLog("display=' not in engine.read_text():
+    patch(engine, '    d->valid = width && height;', """    d->valid = width && height;
+    extern void SevenLog(const char *, ...);
+    static unsigned registrations;
+    if (registrations++ < 8) SevenLog("display=%u offset=%08X %ux%u pitch=%u",
+                                      buffer_id, offset, width, height, pitch);""")
+    patch(engine, '        g.be->set_scissor(g.be->user, sx, sy, sw, sh);', """        if (H >= 240 && (g.frames == 119 || g.frames == 480 || g.frames == 600)) {
+            static unsigned previous, samples;
+            if (previous != g.frames) { samples = 0; previous = g.frames; }
+            if (samples++ < 4) {
+                extern void SevenLog(const char *, ...);
+                SevenLog("draw frame=%u rt=%08X pipe=%u vp=%.0fx%.0f sc=%u,%u,%u,%u tex=%X t0=%u mask=%08X blend=%u/%X/%X cull=%u/%X/%X depth=%u/%X alpha=%u/%X xf=%.3g,%.3g,%.3g,%.3g",
+                         g.frames+1, g.surfaces[target].offset, pipeline, W,H, sx,sy,sw,sh,
+                         tex_mask, textures[0], rs.color_mask, rs.blend_enable,rs.sf_rgb,rs.df_rgb,
+                         rs.cull_enable,rs.cull_face,rs.front_face,rs.depth_test,rs.depth_func,
+                         rs.alpha_test_enable,rs.alpha_func,xf[0],xf[1],xf[4],xf[5]);
+            }
+        }
+        g.be->set_scissor(g.be->user, sx, sy, sw, sh);""")

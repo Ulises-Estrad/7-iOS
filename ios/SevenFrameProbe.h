@@ -1,10 +1,14 @@
 // Sample seven scanlines from the source of the display blit. Keep only
 // aggregate brightness in Startup.log. No images or full-frame stalls.
 extern void SevenLog(const char *, ...);
-static void seven_probe(id<MTLCommandBuffer> cb, id<MTLTexture> src) {
-    static unsigned frames;
-    unsigned frame = ++frames;
-    if (frame > 2700 || (frame > 4 && frame % 60)) return;
+static unsigned sevenFrames;
+static unsigned seven_sample_frame(void) {
+    unsigned n = ++sevenFrames;
+    // Consecutive pairs cover both sides of a double-buffered scanout.
+    return n <= 4 || (n <= 2401 && n % 120 <= 1) ? n : 0;
+}
+
+static void seven_probe(id<MTLCommandBuffer> cb, id<MTLTexture> src, unsigned frame) {
     NSUInteger w = src.width, h = src.height;
     if (!w || h < 8 || (src.pixelFormat != MTLPixelFormatRGBA8Unorm &&
                          src.pixelFormat != MTLPixelFormatBGRA8Unorm)) {
@@ -28,16 +32,17 @@ static void seven_probe(id<MTLCommandBuffer> cb, id<MTLTexture> src) {
             SevenLog("frame=%u Metal error=%ld", frame, (long)completed.error.code);
             return;
         }
-        unsigned peak = 0, lit = 0;
+        unsigned peak = 0, lit = 0, alpha = 0;
         for (unsigned i = 0; i < 7; ++i) {
             const unsigned char *p = (const unsigned char *)rows.contents + i*stride;
             for (NSUInteger x = 0; x < w; ++x, p+=4) {
                 unsigned v = MAX(p[0], MAX(p[1], p[2]));
                 if (peak < v) peak = v;
                 lit += v > 8;
+                alpha += p[3] != 0;
             }
         }
-        SevenLog("frame=%u source=%lux%lu peak=%u lit=%u/%u", frame,
-                 (unsigned long)w, (unsigned long)h, peak, lit, (unsigned)(7*w));
+        SevenLog("frame=%u source=%lux%lu peak=%u lit=%u/%u alpha=%u", frame,
+                 (unsigned long)w, (unsigned long)h, peak, lit, (unsigned)(7*w), alpha);
     }];
 }
