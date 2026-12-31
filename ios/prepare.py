@@ -286,6 +286,15 @@ static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS])""")
     for spaces in (37,41):
         key='eng_zdepth_get(sf.zeta_location, sf.zeta_offset,\n'+' '*spaces
         patch(engine,key+'sf.clip_w, sf.clip_h);',key+'g.surfaces[targets[0]].w, g.surfaces[targets[0]].h);')
+    # A perspective camera keeps its vertical field of view on a wider output.
+    # Leave screen-space passes and all offscreen maps in their original space.
+    patch(engine,'    memcpy(g.vp_cb, g.rsx.constants,',"""    if (rs.depth_test && prim!=RSX_PRIMITIVE_QUADS &&
+        rr7_scanout(g.surfaces[target].location,g.surfaces[target].offset,W,H)) {
+        const float aspect=(float)g.surfaces[target].w/g.surfaces[target].h;
+        if (aspect>16.f/9.f) xf[0]*=(16.f/9.f)/aspect;
+        else xf[1]*=aspect/(16.f/9.f);
+    }
+    memcpy(g.vp_cb, g.rsx.constants,""")
     patch(engine,'    g.be->set_viewport(g.be->user, 0.0f, 0.0f, W, H);',"""    const int scanout = rr7_scanout(g.surfaces[target].location,g.surfaces[target].offset,W,H);
     const int ui = scanout && prim==RSX_PRIMITIVE_QUADS && !rs.depth_test && rs.blend_enable;
     const RR7Rect view=rr7_view(g.surfaces[target].w,g.surfaces[target].h,ui);

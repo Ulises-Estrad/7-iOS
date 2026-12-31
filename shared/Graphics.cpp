@@ -34,6 +34,7 @@ rr7_graphics_config unpack(unsigned bits) {
     return c;
 }
 }
+#include "OfflineMenus.inc"
 extern "C" void SevenLoadGraphics(unsigned value) { applied=pack(unpack(value)); }
 extern "C" void SevenOutput(unsigned w,unsigned h) {
     if (w && h && w<=65535 && h<=65535) dimensions=w|(h<<16);
@@ -63,7 +64,9 @@ extern "C" bool SevenGraphicsDraw(ppu_context* ctx) {
     const auto resource=vm_read32(uint32_t(ctx->gpr[3])+8);
     if (resource<0x40000000u || resource>0xbfffffe0u || uint64_t(resource)+32>ppu_vm_size) return false;
     auto header=vm_base+resource;
-    if (memcmp(header,"SWG\0",4) || memcmp(header+8,"OptionRating",13)) return false;
+    if (memcmp(header,"SWG\0",4) || memcmp(header+8,"OptionRating",13) ||
+        uint64_t(resource)+0x17f78>ppu_vm_size || vm_read32(resource+0x74)!=0x190 ||
+        vm_read32(resource+0x7c)!=0x17f78) return false;
     std::unique_lock lock(guard);
     auto now=millis();
     if (!active(now)) {
@@ -80,26 +83,52 @@ extern "C" bool SevenGraphicsDraw(ppu_context* ctx) {
     soundCount=0;
     lock.unlock();
     for (unsigned i=0;i<count;++i) call_guest(ctx,func_001AAF28,pending[i]);
-    return true;
+    // Keep the stock page title, transition and help strip.
+    return false;
+}
+static constexpr unsigned helpBase=6099100;
+extern "C" unsigned SevenGraphicsHelpKey(unsigned id) {
+    if (id!=6008005) return id;
+    std::lock_guard lock(guard);
+    return helpBase+(page.status ? (page.focused==reset_row ? 8 : 9) : page.focused);
 }
 extern "C" bool SevenGraphicsText(ppu_context* ctx) {
-    const unsigned id=ctx->gpr[4];
-    if (id!=6001006 && id!=6001015 && id!=6008001 && id!=6008005) return false;
-    const char *text="Graphics";
-    if (id==6001015) text="Adjust rendering and display settings.";
-    if (id==6008005) {
-        std::lock_guard lock(guard);
-        text=page.help();
+    const unsigned id=SevenGraphicsHelpKey(ctx->gpr[4]);
+    const bool help=id>=helpBase && id<helpBase+10;
+    const char *text=nullptr;
+    bool scroll=help;
+    switch (id) {
+        case 6001006: case 6008001: text="Graphics"; break;
+        case 6001015: text="Adjust rendering and display settings."; scroll=true; break;
+        case 2001005: case 3000003: case 14008006: text="TIME ATTACK"; break;
+        case 10001001: text="Time Attack Top Menu"; break;
+        case 2001019: text="Race for your fastest time with a course and machine of your choice."; scroll=true; break;
+        case 14008034: text="Return to the Top Menu."; scroll=true; break;
+        case 10003003: text="Load Ghost"; break;
+        case 10003007: text="Choose a saved ghost for this course and machine category."; scroll=true; break;
+        case 6001009: case 7001: text="Player Profile"; break;
+        default:
+            if ((id>=5002006 && id<=5002011) || (id>=5016001 && id<=5016004) ||
+                (id>=6010018 && id<=6010035) || (id>=6010038 && id<=6010045) ||
+                id==9001004 || id==10001003 || id==10001005 || id==10001006 ||
+                id==10003002 || id==10003006) text="";
+            else if (!help) return false;
+    }
+    if (help) {
+        GraphicsPage row;
+        row.focused=id-helpBase;
+        text=row.focused==8 ? "Defaults selected. Choose Apply to save." :
+             row.focused==9 ? "Graphics settings applied." : row.help();
     }
     // Stable guest strings. No allocations per frame and no writes into the text bank.
     static std::mutex strings;
-    static std::array<std::pair<std::string_view,uint32_t>,16> cache;
+    static std::array<std::pair<std::string_view,uint32_t>,32> cache;
     std::lock_guard lock(strings);
     for (auto& [label,addr]: cache) {
         if (!addr) {
-            addr=uint32_t(call_guest(ctx,func_003FF7B4,menu_text_bytes(text,id==6001015||id==6008005)));
+            addr=uint32_t(call_guest(ctx,func_003FF7B4,menu_text_bytes(text,scroll)));
             if (!addr) return false;
-            write_game_text(addr,text,id==6001015||id==6008005);
+            write_game_text(addr,text,scroll);
             label=text;
         }
         if (label==text) {ctx->gpr[3]=addr; return true;}

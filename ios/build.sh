@@ -31,6 +31,8 @@ clang -O1 -Isdk/include -Isdk/libs/video ../ios/test_video.c -o test_video
 ./test_video
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I. -fobjc-arc -fsyntax-only ../ios/Controller.m ../ios/Diagnostics.m
 python3 ../ios/guest.py
+clang++ -std=c++20 -O1 -Isdk/include -Isdk/runtime/ppu -Isdk/runtime/platform -Ippu ../shared/test_guest_menu.cpp -o test_guest_menu
+./test_guest_menu
 cmake -S ../ios -B device -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
 cmake --build device --target Seven -j 4 -- -k
 mkdir -p Payload

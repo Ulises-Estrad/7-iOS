@@ -154,3 +154,45 @@ for number, anchor, redirect in [
     inc = b'#include "ppu_recomp.h"'
     decl = b'\nextern "C" bool SevenGraphicsText(ppu_context*);\nextern "C" bool SevenGraphicsDraw(ppu_context*);\n'
     path.write_bytes(raw.replace(inc, inc + decl, 1).replace(anchor, anchor + b'\n        ' + redirect))
+
+# The Windows scripts update loaded SWG resources, then dispatch the original
+# interpreter. Keep the help cache keys in sync with text lookup.
+def hook(number, declarations, replacements):
+    path = Path(f'ppu/ppu_recomp.cpp_{number:03d}.cpp')
+    text = path.read_bytes().decode('latin1').replace('\r', '')
+    text = replace_once(text, '#include "ppu_recomp.h"', '#include "ppu_recomp.h"\n'+declarations)
+    for anchor, code in replacements:
+        text = replace_once(text, anchor, anchor+'\n        '+code)
+    path.write_bytes(text.encode('latin1'))
+
+hook(3, 'extern "C" unsigned SevenGraphicsHelpKey(unsigned);', [
+    ('ctx->lr = 0x001AAA48; func_0040B74C(ctx); DRAIN_TRAMPOLINE(ctx);',
+     'if (uint32_t(ctx->gpr[3])==6008005) ctx->gpr[3]=SevenGraphicsHelpKey(6008005);')])
+hook(8, 'void rr7_single_player_swg(ppu_context*);', [
+    ('void func_0036C520(ppu_context* ctx) {','rr7_single_player_swg(ctx);')])
+hook(7, '''void rr7_single_player_push(ppu_context*);
+void rr7_single_player_string(ppu_context*);
+bool rr7_skip_hidden_row(ppu_context*,bool);''', [
+    ('loc_0036A4CC:\n        ctx->gpr[3] = ctx->gpr[31] | ctx->gpr[31];\n        ctx->lr = 0x0036A4D4; func_00369940(ctx); DRAIN_TRAMPOLINE(ctx);',
+     'rr7_single_player_string(ctx);'),
+    ('ctx->lr = 0x0036A674; func_00369940(ctx); DRAIN_TRAMPOLINE(ctx);',
+     'if (ctx->gpr[3] && (ctx->gpr[3]<=9 || ctx->gpr[3]==99 || ctx->gpr[3]==100)) rr7_single_player_push(ctx);')])
+path=Path('ppu/ppu_recomp.cpp_007.cpp')
+text=path.read_bytes().decode('latin1')
+for name, down in [('func_0036AF64','true'),('func_0036AFA8','false')]:
+    start = text.index('void '+name+'(ppu_context* ctx) {')
+    end = text.index('\n}',start)
+    part = text[start:end]
+    part = replace_once(part, '{', '''{
+        const uint64_t receiver = ctx->gpr[3];
+        static thread_local bool repeating = false;
+        const bool skip = !repeating && rr7_skip_hidden_row(ctx, '''+down+''');''')
+    part = replace_once(part, '        return;', '''        if (skip) {
+            repeating = true;
+            ctx->gpr[3] = receiver;
+            '''+name+'''(ctx);
+            repeating = false;
+        }
+        return;''')
+    text=text[:start]+part+text[end:]
+path.write_bytes(text.encode('latin1'))
