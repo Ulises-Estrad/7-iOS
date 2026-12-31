@@ -4,11 +4,17 @@ on:
     branches: [main]
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Build host
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 permissions:
   contents: write
 jobs:
   device:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
