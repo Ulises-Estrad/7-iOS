@@ -20,9 +20,11 @@ Retail files, firmware, custom music, personal saves and driver caches are local
 
 ## iPhone
 
-Download the 7-iOS-code.ipa release and run the local packager from this checkout with Python 3.11 or newer. The final IPA needs about 7 GB of free disk space in addition to your data. Keep the original data on disk. Supply the directory containing EBOOT.elf, PS3_GAME and dev_flash.
+Download the 7-iOS-code.ipa release and run the local packager from this checkout with Python 3.11 or newer. Allow about 9 GB in addition to your local game and Net Disc files. Keep the original data on disk. Supply the directory containing EBOOT.elf, PS3_GAME and dev_flash.
 
-    python package.py 7-iOS-code.ipa "/path/to/data" Seven.ipa
+    python package.py 7-iOS-code.ipa "/path/to/data" Seven.ipa --disc "/path/to/Net Disc 2"
+
+Use the same Net Disc 2 directory that sits beside the Windows launcher. It must contain the 40 looped WAV files and tracks.json. The packager can omit this directory when the optional --disc argument is absent. Build 10 compiles the Windows metadata into the guest catalog. Run `python windows/test_music.py "/path/to/preview" "/path/to/Work"` with the local Windows development files to check the catalog, playback loops and shuffle behavior.
 
 The output includes the local assets and requires signing for your device. Use a paired game controller. Progress is stored in the app Documents directory. Deployment target is iOS 16 or later. This is an experimental port. Device boot, gameplay, audio and frame rate still require hardware validation.
 
@@ -30,19 +32,19 @@ To rebuild the code package run bash ios/build.sh on a Mac with Xcode, CMake and
 
 ### iPhone startup and controls
 
-The Home Screen name is Ridge Racer 7. Use the same signing identity and bundle ID when updating to preserve the app container. The screen stays black until the game presents an image. Three startup logo timelines call their original completion scripts early. Rating, save prompts and title input are unchanged.
+The Home Screen name is Ridge Racer 7. Use the same signing identity and bundle ID when updating to preserve the app container. The screen stays black until the game presents an image. Three startup logos and the rating sequence call their original completion scripts early. The save prompts and title input remain unchanged.
 
 DualSense Options sends Start. Create/Share or a touchpad click sends Select. The four face buttons, D-pad, shoulders, triggers, stick axes and stick clicks follow the corresponding PlayStation controls.
 
 ### Windows behavior on iPhone
 
-The measured Windows version is the reference for game behavior. Keep game rules, menu text, controller actions and settings portable. Platform code supplies display dimensions, rendering, input devices, audio and storage. The Windows release remains the original measured executable.
+The measured Windows version is the reference for game behavior. Keep game rules, menu text, controller actions and settings portable. Platform code supplies display dimensions, rendering, input devices, audio and storage. The earlier Windows release remains available. The local Build 10 preview combines the split-rows1228 renderer with the paint, nitrous, audio, music and startup changes. Its performance still needs a fresh measurement.
 
-Build 9 uses the split-rows1228 Windows benchmark as its behavior reference. The pinned test binary begins with 10cc8aac. The source comparison tool checks that benchmark's link inputs. The iOS package recompiles guest code for ARM64 and uses Metal. The Windows benchmark numbers do not describe phone performance.
+Build 10 uses the split-rows1228 Windows benchmark as its behavior reference. The pinned test binary begins with 10cc8aac. The source comparison tool checks that benchmark's link inputs. The iOS package recompiles guest code for ARM64 and uses Metal. The Windows benchmark numbers do not describe phone performance.
 
-Options > Save uses the same menu transition and guest save command as the measured build. Delete Data schedules a progress reset at the next launch. Replay and ghost deletion operate on the selected recording only. Build 9 also includes the Windows SPU receive-event service, bounded audio queuing, a wakeup for new GPU commands and a guarded race-load slot lookup. Check the phone log for a resumed queue, non-silent samples, actual scaled target dimensions and any invalid event slots.
+Options > Save uses the same menu transition and guest save command as the measured build. Delete Data schedules a progress reset at the next launch. Replay and ghost deletion operate on the selected recording only. Build 10 also includes the Windows SPU receive-event service, bounded audio queuing, a wakeup for new GPU commands and a guarded race-load slot lookup. Check the phone log for a resumed queue, non-silent samples, actual scaled target dimensions and any invalid event slots.
 
-The port uses the Windows Graphics fields, font and layout in `shared/`. Open Options > Graphics. Resolution Scale defaults to 100% and changes in 1% steps between 25% and 200%. Apply commits changes. Reset Defaults stages the original settings until Apply. Back discards unapplied changes. On a fixed display, Window Mode reads Borderless and Output Size reports the screen pixels. The guest video mode and offscreen textures keep their own dimensions. The shared page composites at output resolution. Guest HUD draws still share the game render target.
+The port uses the Windows Graphics fields, font and layout in `shared/`. Open Options > Graphics. Resolution Scale defaults to 100% and changes in 1% steps between 25% and 200%. Apply commits changes. Reset Defaults stages the original settings until Apply. Back discards unapplied changes. On a fixed display, Window Mode reads Borderless and Output Size reports the screen pixels. The scaler applies to the full-size world color target at 0x10000. The menu display and HUD use the physical output resolution. Shadow and reflection targets retain their own dimensions.
 
 The offline main menu, controller presets and direct Arcade and Time Attack navigation use the Windows guest script changes. Run `python windows/check_shared.py <path-to-Work/analysis>` with the measured build sources to check the extracted code. The build also tests simulated guest input and rendering math. These checks do not test the physical display, Metal shader output or the full menu flow. The custom Windows profile editor, results replay and ghost saving, AV Player picker, results actions and audio optimizations still need separate integration and hardware testing.
 
