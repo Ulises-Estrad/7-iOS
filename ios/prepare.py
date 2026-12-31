@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 
 def patch(path, before, after):
     p = Path(path)
@@ -11,6 +12,11 @@ def patch(path, before, after):
 
 patch('sdk/CMakeLists.txt', 'find_package(SDL2 QUIET)', 'set(SDL2_FOUND TRUE)')
 patch('sdk/CMakeLists.txt', '-framework AppKit', '-framework UIKit')
+patch('sdk/CMakeLists.txt', 'if(UNIX)\n    find_package(glslang CONFIG QUIET)',
+      'if(FALSE) # iOS links pinned ARM64 libraries\n    find_package(glslang CONFIG QUIET)')
+translator = 'sdk/libs/video/rsx_shader_msl.cpp'
+patch(translator, '<glslang/SPIRV/GlslangToSpv.h>', '<SPIRV/GlslangToSpv.h>')
+patch(translator, 'SPVC_MSL_PLATFORM_MACOS', 'SPVC_MSL_PLATFORM_IOS')
 metal = 'sdk/libs/video/rsx_metal_backend.m'
 patch(metal, 'static NSWindow*', 'static id')
 patch(metal, 's_headless = 1;\n        rc = create_offscreen();', '''extern CAMetalLayer *SevenLayer(void);
@@ -116,3 +122,24 @@ if '#include "SevenSemaphore.h"' not in source:
             method += '\n    pthread_mutex_unlock(&s->mtx);\n    return result;'
         source = source[:left] + method + source[right:]
     sem.write_text(source)
+
+# Use the same active-range allocator and container syscalls as the Windows port.
+memory = Path('sdk/runtime/syscalls/sys_memory.c')
+if 'find_gap_locked(' not in memory.read_text():
+    subprocess.run(['git', 'apply', '--include=runtime/syscalls/sys_memory.c',
+                    str((Path(__file__).resolve().parents[1]/'windows/runtime.patch'))],
+                   cwd='sdk', check=True)
+    patch(memory, '#include <ps3emu/vm_mutation.h>', '/* iOS uses the POSIX VM path */')
+    patch(memory, '    return allocate_user(size, flags, 0, addr_out);', r"""    int64_t result = allocate_user(size, flags, 0, addr_out);
+    if (result || size == 0x2100000u)
+        fprintf(stderr, "[memory] size=0x%llX result=0x%X\n", (unsigned long long)size, (unsigned)result);
+    return result;""")
+loader = Path('sdk/runtime/ppu/ppu_loader.cpp')
+source = loader.read_text()
+stub = '    case 352: {   /* sys_memory_get_user_memory_size'
+if stub in source:
+    start = source.index(stub)
+    end = source.index('    case 330:', start)
+    loader.write_text(source[:start] + '    /* 352 uses the registered live memory totals. */\n' + source[end:])
+assert 'find_gap_locked(' in memory.read_text()
+assert 'case 352:' not in loader.read_text()

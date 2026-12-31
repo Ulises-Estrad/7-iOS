@@ -10,6 +10,8 @@ fetch() {
   fi
   test "$(git -C "$1" rev-parse HEAD)" = "$3"
 }
+source ../ios/shaders.sh
+if [ "${SEVEN_SHADERS_ONLY:-0}" = 1 ]; then exit 0; fi
 fetch sdk https://github.com/sp00nznet/ps3recomp.git a679051ef304555291de2eb3ec8a3dbf64a761a8
 fetch SDL https://github.com/libsdl-org/SDL.git 98d1f3a45aae568ccd6ed5fec179330f47d4d356
 fetch FFmpeg https://github.com/FFmpeg/FFmpeg.git bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa
@@ -19,6 +21,8 @@ fi
 clang -O2 -pthread ../ios/test_semaphore.c -o test_semaphore
 ./test_semaphore
 python3 ../ios/prepare.py
+clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runtime/ppu ../ios/test_memory.c -o test_memory
+./test_memory
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I. -fobjc-arc -fsyntax-only ../ios/Controller.m ../ios/Diagnostics.m
 python3 ../ios/guest.py
 cmake -S ../ios -B device -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
@@ -34,6 +38,11 @@ nm "$app/Seven" | grep ' _rsx_metal_backend_init$' > /dev/null
 nm "$app/Seven" | grep ' _SevenPollPads$' > /dev/null
 nm "$app/Seven" | grep ' _SevenIntro$' > /dev/null
 test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = 'Ridge Racer 7'
+nm "$app/Seven" | grep ' _spvc_context_create$' > /dev/null
+cp glslang/LICENSE.txt "$app/glslang-LICENSE.txt"
+cp cross/LICENSE "$app/SPIRV-Cross-LICENSE.txt"
+cp "$tools/LICENSE" "$app/SPIRV-Tools-LICENSE.txt"
+cp "$tools/external/spirv-headers/LICENSE" "$app/SPIRV-Headers-LICENSE.txt"
 cp sdk/LICENSE "$app/SDK-LICENSE.txt"
 cp FFmpeg/COPYING.LGPLv2.1 "$app/FFmpeg-LICENSE.txt"
 cp SDL/LICENSE.txt "$app/SDL-LICENSE.txt"

@@ -9,6 +9,8 @@ set(SDK "${CMAKE_CURRENT_SOURCE_DIR}/../build/sdk")
 set(GUEST "${CMAKE_CURRENT_SOURCE_DIR}/../build")
 add_subdirectory(../build/SDL sdl EXCLUDE_FROM_ALL)
 add_subdirectory("${SDK}" runtime EXCLUDE_FROM_ALL)
+target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_HAVE_MSL_TRANSLATION=1 ENABLE_HLSL=1)
+target_include_directories(ps3recomp_runtime PRIVATE "${GUEST}/glslang" "${GUEST}/cross")
 file(GLOB PPU "${GUEST}/ppu/*.cpp")
 file(GLOB SPU "${GUEST}/spu/*/spu_recomp.c" "${GUEST}/spu/*.c")
 add_executable(Seven MACOSX_BUNDLE Intro.cpp main.m Diagnostics.m Controller.m
@@ -29,6 +31,10 @@ target_include_directories(Seven PRIVATE "${GUEST}/ppu" "${SDK}/include" "${GUES
     "${SDK}/runtime/ppu" "${SDK}/runtime/spu" "${SDK}/runtime/memory"
     "${SDK}/runtime/syscalls" "${SDK}/runtime/platform")
 target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework GameController" "-framework UIKit" "-framework Metal" "-framework QuartzCore")
+foreach(lib glslang glslang-default-resource-limits SPIRV-Tools-opt SPIRV-Tools
+            spirv-cross-c spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+    target_link_libraries(Seven PRIVATE "${GUEST}/shaders/lib${lib}.a")
+endforeach()
 target_sources(Seven PRIVATE "${GUEST}/adec_overrides.cpp" "${GUEST}/vdec_overrides.cpp" "${GUEST}/atrac_overrides.cpp")
 target_include_directories(Seven PRIVATE "${GUEST}/media/include")
 target_link_libraries(Seven PRIVATE "${GUEST}/media/lib/libavcodec.a" "${GUEST}/media/lib/libswscale.a" "${GUEST}/media/lib/libavutil.a")

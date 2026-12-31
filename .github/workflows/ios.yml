@@ -18,6 +18,19 @@ jobs:
         with:
           path: build/media
           key: seven-ffmpeg-bf1b838f-${{ hashFiles('ios/media.sh') }}
+      - uses: actions/cache/restore@v4
+        id: shaders
+        with:
+          path: build/shaders
+          key: seven-ios-shaders-v1-${{ hashFiles('ios/shaders.sh') }}
+      - name: Build iOS shader dependencies
+        if: steps.shaders.outputs.cache-hit != 'true'
+        run: SEVEN_SHADERS_ONLY=1 bash ios/build.sh
+      - uses: actions/cache/save@v4
+        if: steps.shaders.outputs.cache-hit != 'true'
+        with:
+          path: build/shaders
+          key: ${{ steps.shaders.outputs.cache-primary-key }}
       - name: Build and validate arm64
         run: bash ios/build.sh
       - name: Publish unsigned runtime
