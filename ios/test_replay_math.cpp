@@ -1,7 +1,37 @@
 #include "SevenReplayMath.h"
 #include <cassert>
 #include <cstdio>
+#include "SevenCamera.h"
+#include <initializer_list>
+
+static void test_visibility() {
+    using namespace seven_camera;
+    assert(visibility_extent(1920,1080,1920,1080)==1.f);
+    assert(visibility_extent(256,256,2796,1290)==1.f);
+    assert(visibility_extent(480,96,2796,1290)==1.f);
+    assert(visibility_extent(1920,1080,0,0)==1.f);
+    const float widen=visibility_extent(1920,1080,2796,1290);
+    assert(widen==visibility_extent(1280,720,2796,1290));
+    assert(widen>1.31f && widen<1.32f);
+    Lens local;
+    for (float f : {.075f,.326f,.703f,1.24f}) {
+        auto original=bits(f), expanded=local.visibility(12,original,widen);
+        float growth=std::tan(value(expanded)*.5f)/std::tan(f*.5f);
+        assert(std::fabs(growth-widen)<.00001f);
+        // A car at 1.1 times the old edge still overlaps the phone.
+        assert(growth>1.1f && growth>2796.f*9/(16*1290));
+        assert(local.projection(12,expanded)==original);
+        assert(local.projection(24,expanded)==expanded);
+        assert(local.projection(12,expanded+1)==expanded+1);
+        assert(local.visibility(12,original,1.f)==original);
+        assert(local.projection(12,expanded)==expanded);
+    }
+    assert(local.visibility(12,bits(0.f),widen)==bits(0.f));
+    puts("PASS AV visibility bounds, exact camera projection, HUD and reflection isolation");
+}
+
 int main() {
+    test_visibility();
     using namespace seven_replay;
     static_assert(ppu_vrefp(0x3f800000,false)==0x3f7ff800);
     static_assert(ppu_vrsqrtefp(0x3f800000,false)==0x3f7ff400);
@@ -27,8 +57,13 @@ int main() {
         assert(!match(0x2e520,sig.inputBytes,sig.input));
         assert(!match(0x2e380,sig.headerBytes,sig.header));
         assert(match(0x2e520,sig.inputBytes,sig.input)==id);
-        { Import load{128}; assert(!active()); }
-        assert(active());
+        { Import load{128,id}; assert(!active() && !session()); }
+        assert(active() && (session()&255)==id);
+        auto first=session();
+        reset_input(128,0);
+        assert(!session());
+        { Import load{128,id}; }
+        assert(session()!=first && (session()&255)==id);
         reset_channel(140,1); reset_input(128,1);
         update_scene(64,false,[](uint32_t p){return p==64+0x80?128:0;});
         assert(active());

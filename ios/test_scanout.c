@@ -25,6 +25,11 @@ static void check_av(unsigned w,unsigned h) {
     a[4]=quad(512,32,-.7837f,.8257f,.7778f,.8889f);
     rr7_hud_range av=rr7_find_hud_range(a,5,w,h);
     assert(av.kind==RR7_HUD_AV && av.first==1 && av.end==5);
+    for (unsigned t=0;t<=20;t++) {
+        float shift=.01f*t;
+        a[1]=quad(2048,8,-1.0024f,1.0038f,-1.0111f-shift,-.7833f-shift);
+        assert(rr7_find_hud_range(a,5,w,h).kind==RR7_HUD_AV);
+    }
     RR7Rect c=rr7_view(w,h,1);
     for (unsigned i=1;i<5;++i) {
         RR7Viewport d={c.x,c.y,c.w,c.h};
@@ -38,27 +43,28 @@ static void check_av(unsigned w,unsigned h) {
         assert(vp[1]>=0 && vp[3]==c.h);
     }
 }
-static void check_tiles(unsigned w,unsigned h) {
+static void check_single_strip(unsigned w,unsigned h) {
     RR7Rect c=rr7_view(w,h,1);
     float view[8]={1,1,1,1,0,0,0,0};
     seven_world_projection(view,(RR7Display){w,h,67},1280,720);
     assert(fabsf(view[0]*w/view[1]/h-16.f/9)<.0001f && view[2]==1);
     if (c.w==w) return;
-    float pts[][5]={{-.9992f,0,0,1,7},{-.963f,0,0,1,8},{-.9992f,1,0,1,9},{-.963f,1,0,1,10}};
-    float out[18][5]={0};
-    uint32_t order[]={0,1,2,2,1,3};
-    for (int side=0;side<=1;side++) {
-        unsigned count=seven_marquee((uint8_t*)out,sizeof(out),(const uint8_t*)pts,sizeof pts[0],4,order,c.w,w);
-        assert(count==12);
-        assert(fabsf((out[1][0]-out[0][0])*w-.0362f*c.w)<.001f);
-        assert(fabsf((out[6][0]-out[0][0])*w-2.f*c.w)<.001f);
-        for (unsigned i=0;i<count;i++) assert(out[i][4]==pts[order[i%6]][4]);
-        for (int i=0;i<4;i++) pts[i][0]+=1.9638f;
+    // Left, center and right are one continuous strip even midway through
+    // a hide transition. An extra glyph must never appear in either margin.
+    for (int k=-1; k<=1; ++k) {
+        float x=.98f*k;
+        float pts[][5]={{x,-.8826f,0,1,7},{x+.03f,-.8826f,0,1,8},
+                        {x,-.7931f,0,1,9},{x+.03f,-.7931f,0,1,10}};
+        const rr7_sprite_bounds b={x,x+.03f,-.8826f,-.7931f};
+        seven_av_height((uint8_t*)pts,sizeof pts[0],4,b,c.w,w);
+        assert(pts[0][0]==x && pts[3][0]==x+.03f);
+        assert(fabsf(pts[0][1]+pts[2][1]-b.bottom-b.top)<.00001f);
+        assert(fabsf((pts[2][1]-pts[0][1])/(b.top-b.bottom)-fminf((float)w/c.w,1.25f))<.00001f);
+        for(int i=0;i<4;i++) assert(pts[i][4]==7+i);
     }
-    assert(!seven_marquee((uint8_t*)out,sizeof(out),(const uint8_t*)pts,sizeof pts[0],3,order,c.w,w));
 }
 static void check_frame(unsigned w,unsigned h) {
-    check_tiles(w,h);
+    check_single_strip(w,h);
     check_av(w,h);
     // Measured guest bounds in the Windows Midtown Parkway draw stream.
     RR7Sprite a[7]={0};
@@ -127,7 +133,50 @@ static void check_composite(void) {
         }
     }
 }
+static void check_reflection(void) {
+    SevenCube c={.parent=72};
+    unsigned to[]={14,15};
+    for (unsigned i=0;i<6;i++) {
+        unsigned off=0x01a50000u+i*0x40000u;
+        assert(seven_cube_face(off,256,256)==(int)i);
+        assert(seven_cube_face(off+4,256,256)==-1);
+        assert(seven_cube_face(off,512,512)==-1);
+        c.face[i]=30+i;
+        assert(!seven_cube_sample(&c,to,2));
+        seven_cube_written(&c,off,16);
+        assert(!seven_cube_sample(&c,to,2));
+        seven_cube_written(&c,off,c.face[i]);
+    }
+    assert(seven_cube_face(0x10000,256,256)==-1);
+    assert(seven_cube_face(0x01bd0000,256,256)==-1);
+    assert(seven_cube_request(0x01a50000,256,256,0xa5,1,0xaae4));
+    assert(!seven_cube_request(0x01a50000,256,256,0xa5,2,0xaae4));
+    assert(!seven_cube_request(0x01a50000,256,256,0x86,1,0xaae4));
+    assert(!seven_cube_request(0x01a50000,256,256,0xa5,1,0xaaaa));
+    assert(!seven_cube_request(0x01a90000,256,256,0xa5,1,0xaae4));
+    assert(seven_cube_sample(&c,to,2)==72);
+    to[1]=32;
+    assert(!seven_cube_sample(&c,to,2)); // even a second render target matters
+    seven_cube_forget(&c,32);
+    c.face[2]=48;
+    assert(!seven_cube_sample(&c,to,2));
+    seven_cube_written(&c,0x01ad0000,48);
+    assert(seven_cube_sample(&c,to,2)==72);
+}
+
 int main(void) {
+    check_reflection();
+    SevenBodies groups={0};
+    float constants[8][4]={{0}};
+    assert(!seven_body_group(&groups,constants,127));
+    for (unsigned i=0;i<34;i++) {
+        constants[7][0]=(float)i;
+        unsigned expected=i<32 ? 1u<<i : 0;
+        assert(seven_body_group(&groups,constants,sizeof constants)==expected);
+        constants[0][1]=1.f;
+        assert(seven_body_group(&groups,constants,sizeof constants)==expected);
+    }
+    assert(groups.count==32);
     check_composite();
     RR7Rect clear=seven_clear_extent(0x880000,1,1408,768);
     assert(clear.w==1280 && clear.h==720);

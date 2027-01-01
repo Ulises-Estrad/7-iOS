@@ -2,7 +2,48 @@
 #include <assert.h>
 #include <stdio.h>
 
+static void test_courses(void) {
+    SevenCourseVisits visits={0};
+    SevenRun run={0}, result;
+    double t=20.;
+    for (unsigned id=1;id<=6;id++) {
+        unsigned course=id==6 ? 5 : id, session=id*256+id;
+        assert(seven_course(session)==course);
+        assert(!seven_measure_run(&run,session,SEVEN_MENU,t,&result));
+        assert(!seven_course_preview(&visits,session,SEVEN_WORLD,t));
+        t+=8;
+        assert(!seven_course_preview(&visits,session,SEVEN_AV,t));
+        assert(!seven_measure_run(&run,session,SEVEN_AV,t,&result));
+        assert(!seven_measure_run(&run,session,SEVEN_AV,0,&result));
+        assert(!seven_measure_run(&run,session,SEVEN_WORLD,t-1,&result));
+        unsigned fps=id%2 ? 60 : 20;
+        for (unsigned i=1;i<=fps*61;i++) {
+            unsigned phase=(i>=fps*5 && i<fps*31) ? SEVEN_WORLD : SEVEN_AV;
+            double now=t+(double)i/fps;
+            unsigned shot=seven_course_preview(&visits,session,phase,now);
+            assert(shot==(i==4*fps ? course+7 : i==25*fps ? course+12 : 0));
+            int delivered=seven_measure_run(&run,session,phase,now,&result);
+            assert(delivered==(i==60*fps));
+        }
+        assert(result.complete && result.session==session);
+        assert(result.timing.count==fps*60 && fabs(result.timing.sum-60000.)<.001);
+        assert(result.timing.dropped==1 && result.timing.unordered==1);
+        assert(seven_percentile(&result.timing,50)==(fps==60?17:50));
+        t+=62;
+    }
+    assert(!seven_measure_run(&run,1801,SEVEN_AV,t,&result)); // unknown
+    assert(!seven_measure_run(&run,2049,SEVEN_AV,t+1,&result));
+    assert(!seven_measure_run(&run,2049,SEVEN_AV,t+1.2,&result));
+    assert(seven_measure_run(&run,2305,SEVEN_AV,t+3,&result));
+    assert(!result.complete && result.session==2049 && result.timing.count==1);
+    assert(!seven_measure_run(&run,2305,SEVEN_WORLD,t+3.1,&result));
+    assert(seven_measure_run(&run,0,SEVEN_MENU,t+10,&result));
+    assert(result.session==2305 && fabs(result.timing.sum-100.)<.001);
+    puts("PASS five AV courses, six input signatures, timed previews, hidden HUD and interrupted runs");
+}
+
 int main(void) {
+    test_courses();
     SevenPacing p={0};
     SevenWindow w={0};
     double t=1234.;

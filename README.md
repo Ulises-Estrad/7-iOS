@@ -76,3 +76,16 @@ Build 13 keeps up to seven small game-only previews in the app's Documents direc
 Check the entire car silhouette and both side margins. Compare the two race frames for a leftover menu, an abrupt brightness change and HUD position. The previews sample the final color buffer after the brightness check. They cannot capture screen behavior outside the renderer. The GPU log reports sampled command times and counts of withheld frames. Check the audio counters for gaps, stalls and output peaks. A device listening test is still needed.
 
 Run `python report.py Startup.log` on a saved log to compare frame times, sampled GPU time, brightness swings, withheld frames, announcer file failures and the audio counters. The scheduled rate uses complete 300-frame intervals between log timestamps. For build 13 and later, the separate screen table uses Metal presentation timestamps and groups intervals by detected scene. Each window covers up to 120 intervals. Scene changes end the previous window and start a new measurement. Windows shorter than 12 intervals are omitted unless they include a dropped or out-of-order presentation. Percentiles use 1 ms bins capped at 250 ms, and the worst time is uncapped. The screen rate includes held pictures. Check the black and white hold counters and the sampled world visibility alongside the rate. Verify smooth motion and sound on the device.
+
+### Build 15 AV Player test
+
+Play each built-in course for about 65 seconds after the picture and AV controls appear. Keep the camera, graphics settings and controller input consistent across runs. The first 60 seconds of displayed frames form one sample. Once playback starts, hiding the controls keeps the timer running. Exiting early produces a separate partial sample. A new visit gets its own number even if you select the same course again.
+
+Read the log over USB before relaunching the app and run `python report.py Startup.log`. Each course report includes FPS, median, 95th and 99th percentile intervals, worst frame, and counts above 20 and 40 ms. GPU samples count submitted and visible body transforms, which can include multiple parts per car. The built-in Laketop Parkway recording contains two cars including the player. Midtown Parkway, Mist Falls, Old Central and Seaside Route 765 each contain eight.
+
+Each course keeps two extra game previews from around 4 and 25 seconds. Use `laketop`, `midtown`, `mist-falls`, `old-central` or `seaside` with `-early` or `-late`. For example, run the following commands before relaunching.
+
+    uv run diagnose.py --frame mist-falls-early --out mist-early.png
+    uv run diagnose.py --frame mist-falls-late --out mist-late.png
+
+Check the paint and reflections, cars moving through the edges of the picture, and the controls scrolling and fading as one line. Listen for gaps in the engine and effect sounds separately from music. Use the device for these checks since a single preview cannot capture motion or audio.

@@ -73,6 +73,21 @@
         p.input(confirm);p.input(left);p.input(confirm);
         assert(p.files.size()==2 && p.row==0 && p.files[0].slot==1);
         assert(!fs::exists(saveRoot/slotName(kind==2,0)));
+        // Deleting the first item leaves disk slot 1 intact. Verify the
+        // selected row actually draws 01 in both recording lists.
+        std::vector<uint32_t> drawn(960*540), expected(960*540);
+        UiSurface view{(uint8_t*)drawn.data(),960*4,1};
+        UiSurface ref{(uint8_t*)expected.data(),960*4,1};
+        p.draw(view);
+        draw_options_frame(ref,85,85+2*30+19);
+        const auto text=std::string("01   ")+p.files[0].label;
+        ref.text(180,117,text.c_str(),.70f,0xffffbf00u,.93f);
+        unsigned pixels=0;
+        for (int y=96;y<121;++y) for (int x=180;x<218;++x) {
+            assert(view.pixel(x,y)==ref.pixel(x,y));
+            if (ref.pixel(x,y)==0xffffbf00u) ++pixels;
+        }
+        assert(pixels>5);
     }
     openAV();assert(SevenGraphicsDraw(&ctx));
     assert(save.row==0 && save.files[0].slot==1);

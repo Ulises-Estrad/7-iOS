@@ -58,6 +58,8 @@ clang -O1 -Isdk/include -Isdk/libs/video ../ios/test_video.c -o test_video
 ./test_video
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I. -fobjc-arc -fsyntax-only ../ios/Controller.m ../ios/Diagnostics.m
 python3 ../ios/guest.py
+clang -O2 -ffp-contract=off -fwrapv -I../ios -Isdk/include -Isdk/runtime/spu test_mixer_generated.c -o test_mixer
+./test_mixer
 clang -O1 -Isdk/include -Isdk/libs/system -Isdk/runtime/ppu -Isdk/runtime/platform -c ../ios/test_storage.c -o test_storage.o
 clang++ -std=c++20 -O1 -DSEVEN_TEST_STORAGE -Isdk/include -Isdk/runtime/ppu -Isdk/runtime/platform -Ippu ../shared/test_guest_menu.cpp test_storage.o -o test_guest_menu
 ./test_guest_menu

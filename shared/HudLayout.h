@@ -96,8 +96,12 @@ static inline rr7_hud_range rr7_find_hud_range(const RR7Sprite *draws, unsigned 
                 if (range.end==i && b.bottom>0) top_intro_band=1;
                 if (range.end==i+1 && top_intro_band && b.top<0) range.kind=RR7_HUD_INTRO;
             }
-            if (range.end==i && b.left<-.97f && b.right>.97f &&
-                b.bottom<-.96f && b.top>-.84f && b.top<-.73f)
+            // Identify the AV ribbon throughout its slide off the bottom.
+            // An ordinary replay has two separate 32px button glyphs and
+            // the same broad background, so keep its earlier classification.
+            if (range.end==i && texw==2048 && texh==8 &&
+                b.left<-.97f && b.right>.97f && b.bottom<-.96f &&
+                height>.20f && height<.25f && b.top<-.73f)
                 range.kind=RR7_HUD_AV;
             /* The nitrous and timing panels retain their dimensions from
                the first animation frame, including when they are offscreen. */
@@ -203,8 +207,9 @@ static inline void rr7_anchor_sprite(const rr7_hud_range *range,unsigned draw,co
         viewport->TopLeftY+=cy>0 ? -pad_y : pad_y;
     } else if (range->kind==RR7_HUD_AV) {
         if (cy<-.65f) {
-            // The renderer repeats the edge glyphs at their authored scale.
-            if (rr7_av_glyph(dr) && width_px>viewport->Width) {
+            // Keep the original scroll period and clipping in one viewport.
+            // This includes partial letters and button icons during a fade.
+            if (width_px>viewport->Width) {
                 viewport->TopLeftX=0; viewport->Width=(float)width_px;
             }
             viewport->TopLeftY+=pad_y;

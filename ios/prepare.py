@@ -188,6 +188,18 @@ if 'spu_receive_event_service' not in lv2.read_text():
                     SevenLog("SPU receive_event resumed on queue %u",qid);
                 }''')
 
+# The resident mixer is a separate lifted thread. Scheduling the SDL
+# consumer alone leaves the producer competing with the renderer.
+if 'Seven mixer QoS' not in lv2.read_text():
+    patch(lv2,'    spu_lifted_thread_run(t->sctx, &r);',"""#if defined(__APPLE__)
+    if (t->sctx && t->sctx->image_id==42) {
+        extern void SevenLog(const char*,...);
+        int result=pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE,0);
+        SevenLog("Seven mixer QoS rc=%d",result);
+    }
+#endif
+    spu_lifted_thread_run(t->sctx, &r);""")
+
 # Thread stacks have guard pages *inside* the VM. Don't walk arbitrary
 # guest words (or follow stale back-chain pointers) in a fault reporter.
 if 'SevenLog("guest stack' not in loader.read_text():

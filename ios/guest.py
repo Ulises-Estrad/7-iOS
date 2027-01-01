@@ -1,4 +1,5 @@
 from pathlib import Path
+import mixer
 import tarfile
 import hashlib
 import subprocess
@@ -18,6 +19,11 @@ for p in Path('spu').glob('*/spu_recomp.*'):
         header='#include "spu_helpers.h"'
         assert source.count(header)==1,p
         source=source.replace(header,header+'\n#include "SevenSPU.h"')
+        if p.parent.name==mixer.IMAGE:
+            import test_mixer
+            test_mixer.generate(source)
+            source=mixer.specialize(source)
+            source=source.replace('#include "SevenSPU.h"', '#include "SevenSPU.h"\n#include "SevenMixer.h"')
     p.write_text(source)
 p = Path('spu/spu_workloads.c')
 s = p.read_text()
@@ -355,11 +361,12 @@ for unit in (5,18,27):
 # Match the Windows VMX compatibility path, restricted to the seven
 # on-disc AV input streams. User data never selects it based on course.
 scene_entries=['00244528','00246A80','00249DC8','0024C538','0024F138','00251514','00254D74']
-hook(5,'#include "SevenReplayMath.h"\nextern "C" void SevenLog(const char*, ...);',[
+hook(5,'#include "SevenReplayMath.h"\nextern "C" void SevenLog(const char*, ...);'
+       '\nextern "C" unsigned SevenDiscSession() { return seven_replay::session(); }',[
     ('void func_0026BE84(ppu_context* ctx) {','''const uint32_t start=uint32_t(ctx->gpr[4]);
         const auto demo=seven_replay::identify(uint32_t(ctx->lr),uint32_t(ctx->gpr[5]),
             [start](uint32_t i) { return vm_read8(start+i); });
-        seven_replay::Import stream{demo && ctx->gpr[3]>12 ? uint32_t(ctx->gpr[3])-12 : 0u};
+        seven_replay::Import stream{demo && ctx->gpr[3]>12 ? uint32_t(ctx->gpr[3])-12 : 0u,demo};
         if (stream.target) SevenLog("AV disc signature=%u VMX input=%08X",demo,stream.target);'''),
     ('void func_0026B84C(ppu_context* ctx) {','seven_replay::reset_channel(ctx->gpr[3],ctx->gpr[4]);'),
     ('void func_0026CE6C(ppu_context* ctx) {','seven_replay::reset_input(ctx->gpr[3],ctx->gpr[4]);'),
@@ -391,3 +398,37 @@ for path in sorted(Path('ppu').glob('ppu_recomp.cpp_*.cpp')):
 if totals!={expr:expected for expr,(_,expected) in vmx.items()}:
     raise ValueError(f'Unexpected VMX translation counts {totals}')
 print(f'AV input math checked at {sum(totals.values())} VMX sites')
+
+# The primary perspective command feeds both the object visibility tests
+# and the projection builder. Limit the wider visibility lens to main-view
+# commands from a recognized AV disc stream. HUD and cube cameras use
+# separate records. Keep the original lens bits in the raster projection.
+path=Path('ppu/ppu_recomp.cpp_001.cpp')
+text=path.read_bytes().decode('latin1')
+text=replace_once(text,'#include "SevenReplayMath.h"',
+                  '#include "SevenReplayMath.h"\n#include "SevenCamera.h"\n#include "Display.h"')
+def camera_edit(addr, before, after):
+    global text
+    start=text.index(f'void func_{addr}(ppu_context* ctx) {{')
+    end=text.index('\n}',start)
+    text=text[:start]+replace_once(text[start:end],before,after)+text[end:]
+
+camera_edit('000C5024','void func_000C5024(ppu_context* ctx) {',
+    '''void func_000C5024(ppu_context* ctx) {
+        const bool mainView=uint32_t(ctx->gpr[3])==0;''')
+camera_edit('000C5024','vm_write32(ctx->gpr[3] + 0x190, tmp);',
+    '''if (mainView) {
+            const uint32_t camera=uint32_t(ctx->gpr[3]);
+            float extent=1.f;
+            if (seven_replay::active()) {
+                const auto d=SevenDisplay();
+                extent=seven_camera::visibility_extent(vm_read16(camera+0x1A4),
+                    vm_read16(camera+0x1A6),d.width,d.height);
+            }
+            tmp=seven_camera::lens.visibility(camera,tmp,extent);
+        }
+        vm_write32(ctx->gpr[3] + 0x190, tmp);''')
+camera_edit('000D038C','vm_read32(ctx->gpr[31] + 0x190);',
+    '''seven_camera::lens.projection(uint32_t(ctx->gpr[31]),
+            vm_read32(ctx->gpr[31] + 0x190));''')
+path.write_bytes(text.encode('latin1'))

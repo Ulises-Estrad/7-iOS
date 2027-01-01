@@ -21,7 +21,12 @@ inline constexpr ImportSignature recordings[]={
     {3572, 7707,0x81f80ac8cd77d3d4ULL,0x0851d0a2d86b4078ULL},
     {3572, 7707,0x81f80ac8cd77d3d4ULL,0xcdec0d0f8ec50cb5ULL}, // Demo5 and Demo6 are identical
 };
-inline std::atomic<uint32_t> controller{0};
+// Low byte is the disc stream ID. The visit number keeps two separate
+// plays of the same course out of the same timing sample.
+inline std::atomic<uint32_t> controller{0}, visit{0};
+inline unsigned session() {
+    return controller.load(std::memory_order_acquire) ? visit.load(std::memory_order_relaxed) : 0;
+}
 inline thread_local uint32_t candidates=0;
 inline bool active() { return controller.load(std::memory_order_relaxed)!=0; }
 inline void clear() { controller.store(0,std::memory_order_relaxed); }
@@ -56,7 +61,13 @@ inline unsigned identify(uint32_t caller,uint32_t bytes,ReadByte read) {
 // Do not enable the mode until the guest's channel-reset calls have returned.
 struct Import {
     uint32_t target;
-    ~Import() { if (target) controller.store(target,std::memory_order_relaxed); }
+    unsigned demo=0;
+    ~Import() {
+        if (!target) return;
+        auto serial=(visit.load(std::memory_order_relaxed)&~255u)+256u;
+        visit.store(serial|(demo&255u),std::memory_order_relaxed);
+        controller.store(target,std::memory_order_release);
+    }
 };
 inline void reset_channel(uint32_t owner,uint32_t channel) {
     if (!channel && owner-12==controller.load(std::memory_order_relaxed)) clear();

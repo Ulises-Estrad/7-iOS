@@ -6,6 +6,52 @@ from pathlib import Path
 from statistics import median
 
 
+COURSES = {1: "Laketop Parkway", 2: "Midtown Parkway", 3: "Mist Falls",
+           4: "Old Central", 5: "Seaside Route 765"}
+
+
+def av_runs(log):
+    """Keep visits separate. Never extrapolate a short visit to a minute."""
+    pattern = (r"AV timing course=(\d+) visit=(\d+) complete=([01]) intervals=(\d+) "
+               r"elapsedMs=([\d.]+) fps=([\d.]+) p50=(\d+) p95=(\d+) p99=(\d+) "
+               r"worst=([\d.]+) over20=(\d+) over40=(\d+) dropped=(\d+) unordered=(\d+)\b")
+    for row in re.finditer(pattern, log):
+        course, visit, complete, count = map(int, row.group(1, 2, 3, 4))
+        ms = float(row[5])
+        if course not in COURSES or not count or not ms:
+            continue
+        yield dict(course=COURSES[course], visit=visit, complete=bool(complete) and ms >= 60000,
+                   count=count, seconds=ms/1000, fps=1000*count/ms,
+                   percentiles=tuple(map(int, row.group(7, 8, 9))), worst=float(row[10]),
+                   over20=int(row[11]), over40=int(row[12]), dropped=int(row[13]), unordered=int(row[14]))
+
+
+def print_courses(log):
+    runs = list(av_runs(log))
+    if runs:
+        print("AV Player by visit, measured from displayed frames")
+        print("course | visit | status | seconds | FPS | p50/95/99 ms | worst ms | >20/40 ms | dropped | unordered")
+    for r in runs:
+        status = "complete" if r["complete"] else "partial"
+        tail = "/".join("250+" if x == 250 else str(x) for x in r["percentiles"])
+        print(f"{r['course']} | {r['visit']} | {status} | {r['seconds']:.2f} | {r['fps']:.2f} | "
+              f"{tail} | {r['worst']:.2f} | {r['over20']}/{r['over40']} | {r['dropped']} | {r['unordered']}")
+    samples = {}
+    for row in re.finditer(r"body frame=\d+ course=(\d+) submitted=(\d+) visible=(\d+) "
+                           r"transforms=(\d+) seen=(\d+) cube=(\d+) live=(\d+) skipped=(\d+)", log):
+        course, submitted, visible, transforms, seen, cube, live, skipped = map(int, row.groups())
+        if course not in COURSES:
+            continue
+        stats = samples.setdefault(course, Counter())
+        stats.update(samples=1, blank=int(submitted > 0 and visible == 0), cubes=cube, live=live, skipped=skipped)
+        stats["peak"] = max(stats["peak"], transforms)
+        stats["seen"] = max(stats["seen"], seen)
+    for course, s in sorted(samples.items()):
+        print(f"{COURSES[course]} | {s['samples']} GPU samples | peak body transforms {s['peak']} "
+              f"| peak visible transforms {s['seen']} | no visible parts {s['blank']} "
+              f"| live reflection draws {s['live']}/{s['cubes']} | skipped draws {s['skipped']}")
+
+
 def displayed(log):
     """Use the compositor's presentation intervals, keeping phases separate."""
     phases = {}
@@ -51,6 +97,7 @@ def summary(log):
     build = re.search(r"Ridge Racer 7 build (\d+)", log)
     if build:
         print("Build", build[1])
+    print_courses(log)
     print_displayed(log)
     intervals = [(float(t), int(n), int(l), int(s)) for t, n, l, s in re.findall(
         r"(\d+\.\d+) +frame intervals=(\d+) over20ms=(\d+) over40ms=(\d+)", log)]
@@ -74,7 +121,9 @@ def summary(log):
         if race:
             print("Race HUD GPU samples, median / max ms", len(race), round(median(race), 2), max(race))
         print("Total held through last sample", max(x[2] for x in gpu))
-    for slot, label in enumerate(("machine", "race-a", "race-b", "movie", "av", "pause", "resume"), 1):
+    labels = ["machine", "race-a", "race-b", "movie", "av", "pause", "resume"]
+    labels.extend(f"{course} {when}" for when in ("early", "late") for course in COURSES.values())
+    for slot, label in enumerate(labels, 1):
         sample = re.search(rf"game preview={slot} frame=(\d+) size=(\d+x\d+) stored=1", log)
         if sample:
             print(label, "frame", sample[1], sample[2])

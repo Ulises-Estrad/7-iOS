@@ -1,3 +1,5 @@
+#import <QuartzCore/QuartzCore.h>
+
 // Sample seven scanlines from the source of the display blit. Keep only
 // aggregate brightness in Startup.log. Diagnostic previews are separate.
 extern void SevenLog(const char *, ...);
@@ -50,7 +52,9 @@ static void seven_probe(id<MTLCommandBuffer> cb, id<MTLTexture> src, unsigned fr
 #include "SevenPacing.h"
 extern int SevenVideoDisplayed(void);
 extern int SevenWorldDisplayed(void);
-extern void SevenPresented(unsigned phase,double stamp);
+extern void SevenPresented(unsigned phase,double stamp,unsigned session);
+extern unsigned SevenDiscSession(void);
+static unsigned sevenSession;
 static unsigned sevenPreview, sevenPhase;
 static void seven_sample_scene(unsigned carDraws, rr7_hud_range hud,unsigned count) {
     static SevenVisits visits;
@@ -67,7 +71,11 @@ static void seven_sample_scene(unsigned carDraws, rr7_hud_range hud,unsigned cou
                        SevenWorldDisplayed() ? SEVEN_WORLD : SEVEN_MENU;
             break;
     }
+    static SevenCourseVisits courses;
+    sevenSession=SevenDiscSession();
     sevenPreview=seven_preview_slot(&visits,sevenPhase);
+    if (sevenSession && !sevenPreview)
+        sevenPreview=seven_course_preview(&courses,sevenSession,sevenPhase,CACurrentMediaTime());
 }
 static void seven_save_preview(id<MTLCommandBuffer> cb) {
     if (!sevenPreview || !seven_preview_pso || !seven_history || !seven_height || !seven_width) return;

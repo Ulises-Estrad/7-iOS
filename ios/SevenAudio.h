@@ -7,7 +7,7 @@
 // mixer event. Index arithmetic is in blocks until the final guest address.
 enum { SevenFrames=256, SevenChannels=8, SevenBytes=SevenFrames*SevenChannels*4 };
 typedef struct {
-    uint64_t next, copies, moved, full, empty;
+    uint64_t first, next, copies, moved, full, empty, bridged;
     unsigned started;
 } SevenAudioCursor;
 
@@ -15,11 +15,14 @@ static inline int seven_reserve(SevenAudioCursor *r,uint64_t read,unsigned block
                                 unsigned base,uint64_t target,uint64_t n,unsigned *offset) {
     if (!base || n!=SevenBytes || blocks<4 || blocks>32 || target<base ||
         target-base>=blocks*SevenBytes || (target-base)%SevenBytes) return 0;
-    // Like the desktop ring, never overwrite an older pending block. Leave
-    // two periods of slack on startup and after a missed deadline.
-    if (!r->started || r->next<read || r->next-read>blocks) {
-        r->next=read+2;
+    // Two periods of preroll once on startup. After a deadline miss,
+    // the next real block belongs in the current unread slot. Reinserting
+    // the preroll here used to turn one late period into three holes.
+    if (!r->started) {
+        r->next=r->first=read+2;
         r->started=1;
+    } else if (r->next<read || r->next-read>blocks) {
+        r->next=read;
     }
     uint64_t slot;
     if (r->next-read==blocks) { ++r->full; slot=r->next-1; }
@@ -28,6 +31,84 @@ static inline int seven_reserve(SevenAudioCursor *r,uint64_t read,unsigned block
     r->moved+=base+*offset!=target;
     ++r->copies;
     return 1;
+}
+
+// Only the game's port can run dry while the separate music reader
+// continues. Bridge a short hole with a phase-matched period from the last
+// 21 ms of real stereo output. Both ears use the same lag. The read cursor
+// and guest event clock advance normally, even on a missing period.
+enum { SevenHistory=1024, SevenJoin=64, SevenFade=4*SevenFrames };
+typedef struct {
+    float pcm[SevenHistory][2];
+    unsigned end, have, lag, loss;
+} SevenContinuity;
+
+static inline unsigned seven_lag(const SevenContinuity *s) {
+    // The caller has at least one complete block. Compare the tail with
+    // earlier samples and use the first low-error continuation.
+    float best=INFINITY;
+    unsigned period=SevenFrames, tail=s->end-SevenJoin;
+    for (unsigned k=96;k+SevenJoin<=s->have;k++) {
+        float error=0;
+        for (unsigned j=0;j<SevenJoin;j+=4) {
+            unsigned p=(tail+j)&(SevenHistory-1), q=(p-k)&(SevenHistory-1);
+            float l=s->pcm[p][0]-s->pcm[q][0];
+            float r=s->pcm[p][1]-s->pcm[q][1];
+            error+=l*l+r*r;
+        }
+        if (error<best) { best=error; period=k; }
+        if (!error) break;
+    }
+    return period;
+}
+
+static inline float seven_predict(const SevenContinuity *s,unsigned t,unsigned c) {
+    if (t>=SevenFade) return 0.f;
+    unsigned pos=t%s->lag;
+    unsigned at=(s->end-s->lag+pos)&(SevenHistory-1);
+    float v=s->pcm[at][c];
+    // Crossfade the loop seam for nonperiodic sounds.
+    unsigned left=s->lag-pos;
+    if (left<=32) {
+        float w=(left-1)/32.f;
+        v=w*v+(1.f-w)*s->pcm[(at-s->lag)&(SevenHistory-1)][c];
+    }
+    return v*((SevenFade-t)/(float)SevenFade);
+}
+
+static inline void seven_continue(SevenContinuity *s,float *stereo,int ready) {
+    if (ready) {
+        // Keep original samples, not a synthetic loop. After a long gap
+        // start a new history instead of matching against pre-pause sound.
+        if (s->loss==SevenFade) s->have=0;
+        float overlap[SevenJoin][2];
+        if (s->loss) for (unsigned i=0;i<SevenJoin;i++) {
+            float w=(i+1.f)/SevenJoin;
+            for (unsigned c=0;c<2;c++)
+                overlap[i][c]=w*stereo[2*i+c]+(1.f-w)*seven_predict(s,s->loss+i,c);
+        }
+        // The 1024-sample circular history is always block-aligned.
+        memcpy(&s->pcm[s->end],stereo,SevenFrames*sizeof s->pcm[0]);
+        s->end=(s->end+SevenFrames)&(SevenHistory-1);
+        if (s->have<SevenHistory) s->have+=SevenFrames;
+        if (s->loss) memcpy(stereo,overlap,sizeof overlap);
+        s->loss=0;
+        return;
+    }
+    if (!s->have || s->loss>=SevenFade) {
+        memset(stereo,0,SevenFrames*2*sizeof(float));
+        return;
+    }
+    if (!s->loss) s->lag=seven_lag(s);
+    for (unsigned i=0;i<SevenFrames;i++) {
+        unsigned t=s->loss+i;
+        // A click at the first missing sample is much more noticeable
+        // than a short transition onto the matched cycle.
+        float w=t<16 ? t/16.f : 1.f;
+        for (unsigned c=0;c<2;c++)
+            stereo[2*i+c]=w*seven_predict(s,t,c)+(1.f-w)*s->pcm[(s->end-1)&(SevenHistory-1)][c];
+    }
+    s->loss+=SevenFrames;
 }
 
 typedef struct {

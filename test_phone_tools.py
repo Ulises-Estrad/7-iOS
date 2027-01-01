@@ -8,7 +8,7 @@ import unittest
 import zipfile
 
 from phone_saves import ROOT, save_copy
-from report import displayed
+from report import av_runs, displayed, print_courses
 
 
 class Slots:
@@ -89,6 +89,26 @@ class Backup(unittest.IsolatedAsyncioTestCase):
 
 
 class Timing(unittest.TestCase):
+    def test_av_runs(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        row = ("AV timing course={} visit={} complete={} intervals={} elapsedMs={} fps=60.000 "
+               "p50=17 p95=33 p99=250 worst=355.0 over20=8 over40=2 dropped=1 unordered=0\n")
+        log = (row.format(3, 1, 0, 40, 2000) + row.format(3, 2, 1, 3600, 60000)
+               + row.format(5, 3, 1, 1800, 60002) + row.format(0, 4, 1, 99, 60004)
+               + "body frame=600 course=5 submitted=78 visible=30 transforms=6 seen=4 cube=21 live=21 skipped=0")
+        runs = list(av_runs(log))
+        self.assertEqual([r["complete"] for r in runs], [False, True, True])
+        self.assertEqual(runs[0]["fps"], 20)
+        self.assertEqual(runs[1]["fps"], 60)
+        self.assertEqual(runs[2]["course"], "Seaside Route 765")
+        output = StringIO()
+        with redirect_stdout(output):
+            print_courses(log)
+        self.assertIn("Mist Falls | 1 | partial", output.getvalue())
+        self.assertIn("17/33/250+", output.getvalue())
+        self.assertIn("live reflection draws 21/21", output.getvalue())
+
     def test_phases(self):
         row = ("screen phase={} intervals={} elapsedMs={} p95=17 p99=33 worst=50.01 "
                "over20=2 over40=1 dropped=1 unordered=0\n")

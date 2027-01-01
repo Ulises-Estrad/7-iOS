@@ -45,6 +45,9 @@ async def live(device):
 
 
 PREVIEWS = {'machine': 1, 'race-a': 2, 'race-b': 3, 'movie': 4, 'av': 5, 'pause': 6, 'resume': 7}
+for i, course in enumerate(('laketop','midtown','mist-falls','old-central','seaside')):
+    PREVIEWS[f'{course}-early'] = 8+i
+    PREVIEWS[f'{course}-late'] = 13+i
 
 
 def preview_png(data):

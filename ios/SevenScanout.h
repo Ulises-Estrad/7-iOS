@@ -9,6 +9,61 @@
 // guest dimensions, never the resolution the host picked for the main pass.
 enum { RR7_OTHER, RR7_DISPLAY, RR7_WORLD, RR7_REFLECTION, RR7_SMALL, RR7_BLUR };
 
+// The six single-mip RGBA8 targets are the camera images sampled by
+// the paint shader. They live entirely on the GPU. The memory at the
+// same guest address is not the output of the render passes.
+enum { SEVEN_CUBE_BASE=0x01a50000, SEVEN_CUBE_EDGE=256,
+       SEVEN_CUBE_STRIDE=4*SEVEN_CUBE_EDGE*SEVEN_CUBE_EDGE };
+typedef struct {
+    uint32_t parent, face[6], written;
+} SevenCube;
+static inline int seven_cube_face(unsigned offset, unsigned w, unsigned h) {
+    unsigned delta=offset-SEVEN_CUBE_BASE;
+    if (w!=SEVEN_CUBE_EDGE || h!=SEVEN_CUBE_EDGE || delta>=6*SEVEN_CUBE_STRIDE ||
+        delta%SEVEN_CUBE_STRIDE) return -1;
+    return (int)(delta/SEVEN_CUBE_STRIDE);
+}
+static inline int seven_cube_request(unsigned offset, unsigned w, unsigned h,
+                                      unsigned format, unsigned levels, unsigned remap) {
+    return seven_cube_face(offset,w,h)==0 && (format&0xbfu)==0xa5 &&
+           levels<=1 && (remap&0xffffu)==0xaae4;
+}
+static inline void seven_cube_written(SevenCube *c,unsigned offset,unsigned handle) {
+    int face=seven_cube_face(offset,SEVEN_CUBE_EDGE,SEVEN_CUBE_EDGE);
+    if (face>=0 && handle && c->face[face]==handle) c->written|=1u<<face;
+}
+static inline void seven_cube_forget(SevenCube *c,unsigned handle) {
+    for (unsigned i=0;i<6;i++) if (handle && handle==c->face[i]) {
+        c->face[i]=0;
+        c->written &= ~(1u<<i);
+    }
+}
+static inline uint32_t seven_cube_sample(const SevenCube *c,const unsigned *targets,unsigned n) {
+    if (c->written!=63 || !c->parent) return 0;
+    for (unsigned i=0;i<6;i++) {
+        if (!c->face[i]) return 0;
+        for (unsigned j=0;j<n;j++) if (targets[j]==c->face[i]) return 0;
+    }
+    return c->parent;
+}
+#if defined(__APPLE__) || defined(SEVEN_TEST_CUBE)
+uint32_t SevenReflectionFace(uint32_t *parent,unsigned face);
+#endif
+
+// The body VP transforms positions with constants 4..7. Part draws at
+// the same origin share a group. This measures submitted body transforms,
+// not the number of entrants in the race or the number of textures.
+typedef struct { unsigned count; float origins[32][4]; } SevenBodies;
+static inline unsigned seven_body_group(SevenBodies *b,const void *constants,size_t bytes) {
+    if (!constants || bytes<128) return 0;
+    const uint8_t *origin=(const uint8_t *)constants+7*16;
+    for (unsigned i=0;i<b->count;i++)
+        if (!memcmp(origin,b->origins[i],16)) return 1u<<i;
+    if (b->count>=32) return 0;
+    memcpy(b->origins[b->count],origin,16);
+    return 1u<<b->count++;
+}
+
 // The 720p clear uses a padded allocation. Treat the padding as part of
 // the following full-frame surface only on the two scanouts and scene RT.
 // A texture or a draw using an arbitrary offscreen allocation stays literal.
@@ -103,38 +158,22 @@ static inline int seven_reframe(float vp[4], unsigned sc[4], RR7Viewport v,unsig
     return 1;
 }
 
-// A single period of the AV instructions is already split at the two 16:9
-// boundaries. Continue exactly that period through the extra screen area.
-// Emit only the copies intersecting the screen, in the same triangle list.
-// Texture coordinates (including split letters), colors and height stay intact.
-static inline unsigned seven_marquee(uint8_t *out, unsigned capacity,
-        const uint8_t *vb,unsigned stride,unsigned n,const uint32_t *ib,
-        unsigned period,unsigned screen) {
-    if (!vb || !period || screen<=period || stride<16 || stride>capacity/18 ||
-        (!ib && n!=6)) return 0;
-    const float scale=(float)period/screen;
-    const float center=((int)(2*((screen-period)/2)+period)-(int)screen)/(float)screen;
-    float x[6],lo=2.f,hi=-2.f;
-    for (unsigned j=0;j<6;j++) {
-        unsigned v=ib ? ib[j] : j;
-        if (v>=n) return 0;
-        memcpy(&x[j],vb+(size_t)v*stride,sizeof(float));
-        if (!isfinite(x[j])) return 0;
-        x[j]=x[j]*scale+center;
-        lo=fminf(lo,x[j]); hi=fmaxf(hi,x[j]);
+// The guest already moves and wraps the entire AV line. Its viewport
+// covers the physical screen. Match the glyph height to the new horizontal
+// scale about its moving center, without generating any side copies.
+// Each draw has its own staging allocation. UV, color, X and indices stay put.
+static inline void seven_av_height(uint8_t *vb, unsigned stride, unsigned n,
+                                   rr7_sprite_bounds b, unsigned canvas, unsigned screen) {
+    if (!canvas || screen<=canvas || stride<16 || (n!=4 && n!=6)) return;
+    const float center=(b.top+b.bottom)*.5f;
+    const float factor=fminf((float)screen/canvas,1.25f);
+    for (unsigned i=0;i<n;i++) {
+        uint8_t *p=vb+(size_t)i*stride+sizeof(float);
+        float y;
+        memcpy(&y,p,sizeof y);
+        y=center+(y-center)*factor;
+        memcpy(p,&y,sizeof y);
     }
-    unsigned count=0;
-    for (int tile=-1;tile<=1;tile++) {
-        float shift=tile*2.f*scale;
-        if (hi+shift<=-1.f || lo+shift>=1.f) continue;
-        for (unsigned j=0;j<6;j++) {
-            uint8_t *dst=out+stride*count++;
-            float pos=x[j]+shift;
-            memcpy(dst,vb+(size_t)(ib ? ib[j] : j)*stride,stride);
-            memcpy(dst,&pos,sizeof(pos));
-        }
-    }
-    return count;
 }
 
 // Both command banks use this one oversized triangle to resolve the

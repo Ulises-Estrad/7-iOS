@@ -2,7 +2,56 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+static void test_continuity(void) {
+    SevenContinuity state={0};
+    float block[SevenFrames*2], original[SevenFrames*2];
+    seven_continue(&state,block,0);
+    for (unsigned i=0;i<SevenFrames*2;i++) assert(!block[i]);
+    // The exact 240-sample cycle exercises matching across the history wrap.
+    unsigned phase=0, holes=0;
+    float last=0, jump=0, rawJump=0;
+    for (unsigned k=0;k<240;k++) {
+        int ready=(k<8 || k%2==0 || k%11==0);
+        for (unsigned i=0;i<SevenFrames;i++) {
+            block[2*i]=ready ? .6f*sinf((float)((phase+i)%240u)*.02617993878f) : 0.f;
+            block[2*i+1]=-.5f*block[2*i];
+        }
+        if (ready) phase+=SevenFrames;
+        else ++holes;
+        memcpy(original,block,sizeof original);
+        unsigned recovering=state.loss;
+        seven_continue(&state,block,ready);
+        if (!ready) {
+            assert(state.lag==240);
+            for (unsigned i=0;i<SevenFrames*2;i++) assert(isfinite(block[i]));
+        } else {
+            unsigned start=recovering ? SevenJoin*2 : 0;
+            assert(!memcmp(block+start,original+start,sizeof block-start*sizeof(float)));
+        }
+        jump=fmaxf(jump,fabsf(block[0]-last));
+        if (!ready) rawJump=fmaxf(rawJump,fabsf(last));
+        for (unsigned i=0;i<SevenFrames;i++) {
+            assert(fabsf(block[2*i+1]+.5f*block[2*i])<1.e-6f);
+            assert(fabsf(block[2*i])<=.60001f);
+        }
+        last=block[2*SevenFrames-2];
+    }
+    printf("Audio test holes=%u peak boundary jump %.4f (zero fill %.4f)\n",holes,jump,rawJump);
+    assert(holes>90 && rawJump>.5f && jump<.025f);
+    for (int i=0;i<20;i++) seven_continue(&state,block,0);
+    assert(state.loss==SevenFade);
+    for (unsigned i=0;i<2*SevenFrames;i++) assert(block[i]==0);
+    for (unsigned i=0;i<2*SevenFrames;i++) block[i]=.5f;
+    seven_continue(&state,block,1);
+    assert(block[0]<.01f && block[2*SevenJoin-1]==.5f && state.have==SevenFrames);
+    // Real silent samples must stay silent. No synthesis on a valid block.
+    memset(block,0,sizeof block);
+    seven_continue(&state,block,1);
+    for (unsigned i=0;i<2*SevenFrames;i++) assert(block[i]==0);
+}
+
 int main(void) {
+    test_continuity();
     const unsigned base=0x58000000;
     unsigned offset=0, slots[8]={0}, sent=0, got=0;
     SevenAudioCursor ring={0};
@@ -26,7 +75,11 @@ int main(void) {
         assert(seven_reserve(&ring,12000,8,base,base,SevenBytes,&offset));
     assert(ring.full==4 && offset==7*SevenBytes);
     assert(seven_reserve(&ring,12100,8,base,base,SevenBytes,&offset));
-    assert(offset==6*SevenBytes);
+    // No new two-block silence after the late writer finally catches up.
+    assert(offset==4*SevenBytes && ring.next==12101);
+    assert(seven_reserve(&ring,12101,8,base,base,SevenBytes,&offset));
+    assert(offset==5*SevenBytes);
+    assert(ring.first==2);
     SevenMixMeter meter={0};
     float speakers[8]={0,0,0,1,0,0,0,0}, mixed[2]={0};
     seven_stereo(&meter,mixed,speakers,8,1.f);

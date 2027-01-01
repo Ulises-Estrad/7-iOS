@@ -28,16 +28,26 @@ void SevenLog(const char *format, ...) {
 }
 
 void SevenTick(void) { atomic_fetch_add(&ticks, 1); }
-void SevenPresented(unsigned phase,double stamp) {
+void SevenPresented(unsigned phase,double stamp,unsigned session) {
     static const char *const names[SEVEN_SCENES]={
         "menu","video","machine","av","intro","race","pause","replay","results","world"
     };
     static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
     static SevenPacing state;
+    static SevenRun run;
+    SevenRun result;
     SevenWindow done;
     pthread_mutex_lock(&lock);
     int ready=seven_presented(&state,phase,stamp,&done);
+    int measured=seven_measure_run(&run,session,phase,stamp,&result);
     pthread_mutex_unlock(&lock);
+    if (measured) {
+        const SevenWindow *w=&result.timing;
+        SevenLog("AV timing course=%u visit=%u complete=%u intervals=%u elapsedMs=%.3f fps=%.3f p50=%u p95=%u p99=%u worst=%.2f over20=%u over40=%u dropped=%u unordered=%u",
+                 seven_course(result.session),result.session>>8,result.complete,w->count,w->sum,
+                 w->count*1000./w->sum,seven_percentile(w,50),seven_percentile(w,95),
+                 seven_percentile(w,99),w->worst,w->late,w->slow,w->dropped,w->unordered);
+    }
     if (ready) {
         SevenLog("screen phase=%s intervals=%u elapsedMs=%.3f p95=%u p99=%u worst=%.2f over20=%u over40=%u dropped=%u unordered=%u",
                  names[done.phase],done.count,done.sum,seven_percentile(&done,95),seven_percentile(&done,99),
