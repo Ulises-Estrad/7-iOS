@@ -12,6 +12,10 @@ fetch() {
 }
 source ../ios/shaders.sh
 if [ "${SEVEN_SHADERS_ONLY:-0}" = 1 ]; then exit 0; fi
+xcrun --sdk iphoneos ibtool --compile LaunchScreen.storyboardc ../ios/LaunchScreen.storyboard \
+    --minimum-deployment-target 16.0 --target-device iphone
+test -s LaunchScreen.storyboardc/Info.plist
+echo "PASS black launch storyboard"
 fetch sdk https://github.com/sp00nznet/ps3recomp.git a679051ef304555291de2eb3ec8a3dbf64a761a8
 fetch SDL https://github.com/libsdl-org/SDL.git 98d1f3a45aae568ccd6ed5fec179330f47d4d356
 fetch FFmpeg https://github.com/FFmpeg/FFmpeg.git bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa
@@ -62,8 +66,7 @@ cmake --build device --target Seven -j 4 -- -k
 mkdir -p Payload
 cp -R device/Seven.app Payload/
 app=Payload/Seven.app
-xcrun --sdk iphoneos ibtool --compile "$app/LaunchScreen.storyboardc" ../ios/LaunchScreen.storyboard \
-    --minimum-deployment-target 16.0 --target-device iphone
+cp -R LaunchScreen.storyboardc "$app/"
 test -s "$app/LaunchScreen.storyboardc/Info.plist"
 plutil -lint "$app/Info.plist"
 python3 - "$app/Info.plist" <<'PY'
