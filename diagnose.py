@@ -20,7 +20,8 @@ from pymobiledevice3.usbmux import list_devices
 async def find_app(device, bundle):
     async with InstallationProxyService(device) as apps:
         query = {"ApplicationType": "User", "ReturnAttributes": [
-            "CFBundleIdentifier", "CFBundleExecutable", "CFBundleVersion", "CFBundleDisplayName"]}
+            "CFBundleIdentifier", "CFBundleExecutable", "CFBundleVersion", "CFBundleDisplayName",
+            "UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace", "UISupportsDocumentBrowser"]}
         if bundle:
             query["BundleIDs"] = [bundle]
         installed = await apps.lookup(query) or {}
@@ -96,6 +97,13 @@ async def main(args):
             raise SystemExit("Unlock the phone and trust this PC in Apple Devices.")
         bundle, app = await find_app(device, args.bundle)
         print(f"Ridge Racer 7 build {app.get('CFBundleVersion')} on iOS {device.product_version}", flush=True)
+        if args.access:
+            for key in ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace", "UISupportsDocumentBrowser"):
+                print(f"{key} = {app.get(key, 'not reported')}")
+            async with await HouseArrestService.create(device, bundle, documents_only=True) as files:
+                await files.listdir("/Documents")
+            print("Paired USB access to app Documents verified.")
+            return
         if args.live:
             try:
                 await asyncio.wait_for(live(device), timeout=args.live)
@@ -119,14 +127,15 @@ if __name__ == "__main__":
     parser.add_argument("--wait", type=int, default=0, help="Seconds to wait for USB")
     parser.add_argument("--out", type=Path, help="New local file for a log or PNG preview")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--access", action="store_true", help="Check installed sharing flags and USB access")
     mode.add_argument("--previous", action="store_true", help="Read the previous launch")
     mode.add_argument("--live", type=int, metavar="SECONDS", help="Stream only [RR7] milestones")
     mode.add_argument("--frame", choices=PREVIEWS, help="Read a local game preview as PNG")
     args = parser.parse_args()
     if args.frame and not args.out:
         parser.error("--frame requires --out")
-    if args.live and args.out:
-        parser.error("--out requires a saved log")
+    if (args.live or args.access) and args.out:
+        parser.error("--out requires a saved log or preview")
     try:
         asyncio.run(asyncio.wait_for(main(args), timeout=30 + args.wait + (args.live or 0)))
     except (PyMobileDevice3Exception, OSError, TimeoutError) as exc:

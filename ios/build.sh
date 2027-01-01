@@ -50,6 +50,14 @@ mkdir -p Payload
 cp -R device/Seven.app Payload/
 app=Payload/Seven.app
 plutil -lint "$app/Info.plist"
+python3 - "$app/Info.plist" <<'PY'
+import plistlib, sys
+sys.path.insert(0, '..')
+from package import check_storage
+with open(sys.argv[1], 'rb') as f:
+    check_storage(plistlib.load(f))
+print('PASS USB file sharing enabled and Files app integration disabled')
+PY
 xcrun lipo "$app/Seven" -verify_arch arm64
 xcrun vtool -show-build "$app/Seven" | grep -Ei 'platform[[:space:]]+IOS'
 nm "$app/Seven" | grep " _ppu_run$" > /dev/null

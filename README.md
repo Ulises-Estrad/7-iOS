@@ -26,7 +26,7 @@ Download the 7-iOS-code.ipa release and run the local packager from this checkou
 
 Use the same Net Disc 2 directory that sits beside the Windows launcher. It must contain the 40 looped WAV files and tracks.json. The packager can omit this directory when the optional --disc argument is absent. Build 10 compiles the Windows metadata into the guest catalog. Run `python windows/test_music.py "/path/to/preview" "/path/to/Work"` with the local Windows development files to check the catalog, playback loops and shuffle behavior.
 
-The output includes the local assets and requires signing for your device. Use a paired game controller. Progress is stored in the app Documents directory. Deployment target is iOS 16 or later. This is an experimental port. Device boot, gameplay, audio and frame rate still require hardware validation.
+The output includes the local assets and requires signing for your device. Use a paired game controller. Progress stays in the app's Documents directory. Build 12 keeps the same save paths and bundle ID as Build 11. It disables Open in Place and document browsing to keep that directory out of the iPhone Files app. File sharing stays enabled for trusted computer access, including Apple Devices or Finder. Preserve those settings when signing. [Apple documents these controls](https://developer.apple.com/documentation/fileprovider). Deployment target is iOS 16 or later. This is an experimental port. Device boot, gameplay, audio and frame rate still require hardware validation.
 
 To rebuild the code package run bash ios/build.sh on a Mac with Xcode, CMake and Python. The workflow compiles generated PPU and SPU sources, the ps3recomp SDK, SDL and FFmpeg. The generated workloads are included in ios/workloads.tar.gz. FFmpeg is built from the pinned upstream revision in ios/build.sh with the configuration in ios/media.sh. Rebuild with your modified checkout to relink the decoder libraries.
 
@@ -55,8 +55,9 @@ Connect one unlocked iPhone and trust the PC in Apple Devices. Launch the app. R
     uv run diagnose.py
     uv run diagnose.py --previous
     uv run diagnose.py --live 90
+    uv run diagnose.py --access
 
-The first two commands read the current or previous launch from Documents over USB file sharing. The third listens for live RR7 messages for 90 seconds. Start the listener before launching the game. If iOS filters live messages, read the saved log. Use --wait 120 to wait for the connection or --out filename.log to save a new local copy. Do not post logs without reviewing them.
+The first two commands read the current or previous launch from Documents over USB file sharing. The third listens for live RR7 messages for 90 seconds. The fourth command checks whether the trusted computer can reach the app's Documents directory and shows the installed settings when iOS returns them. Start the live listener before launching the game. If iOS filters live messages, read the saved log. Use --wait 120 to wait for the connection or --out filename.log to save a new local copy. Do not post logs without reviewing them.
 
 A nonzero Metal result means graphics initialization failed. If ticks increase with no flips, the game has not requested its first frame. If flips increase with no drawables, inspect Metal presentation. A scheduled drawable alone cannot prove that the correct image appeared. Logs are bounded and rotated on launch. Compare output and resolutionScale against source dimensions. Consecutive frame samples cover both display buffers. displayDraws counts work bound to the selected target, visibleDraws counts draws passing the visibility test, and peak and lit measure seven sampled scanlines before presentation. A nonzero sample still needs a visual check on the device.
 

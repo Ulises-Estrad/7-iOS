@@ -47,6 +47,13 @@ def pack_data(data, partial, disc=None):
                 out.write(path,name)
 
 
+def check_storage(info):
+    if info.get("UIFileSharingEnabled") is not True:
+        raise ValueError("Paired USB diagnostics need file sharing")
+    if info.get("LSSupportsOpeningDocumentsInPlace") or info.get("UISupportsDocumentBrowser"):
+        raise ValueError("This runtime exposes its Documents folder to the iOS Files app")
+
+
 def add_icons(out, info):
     # The code-only build can be repackaged with the selected art on Windows.
     common = ['AppIcon20x20', 'AppIcon29x29', 'AppIcon40x40']
@@ -69,6 +76,7 @@ def finish(code, partial, destination, disc=None):
         if {i.filename: i.file_size for i in out.infolist()} != expected:
             raise ValueError("Incomplete data staging file")
         info = plistlib.loads(z.read(APP+'Info.plist'))
+        check_storage(info)
         exe = z.read(APP+info['CFBundleExecutable'])
         if struct.unpack_from('<II', exe) != (0xfeedfacf, 0x100000c):
             raise ValueError("Expected arm64 Mach-O")
@@ -83,6 +91,7 @@ def finish(code, partial, destination, disc=None):
                 raise ValueError(item.filename)
             out.writestr(item, z.read(item))
     with zipfile.ZipFile(partial) as check:
+        check_storage(plistlib.loads(check.read(APP+'Info.plist')))
         bad = check.testzip()
         if bad:
             raise ValueError(f'CRC failed: {bad}')
