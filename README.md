@@ -77,13 +77,15 @@ Check the entire car silhouette and both side margins. Compare the two race fram
 
 Run `python report.py Startup.log` on a saved log to compare frame times, sampled GPU time, brightness swings, withheld frames, announcer file failures and the audio counters. The scheduled rate uses complete 300-frame intervals between log timestamps. For build 13 and later, the separate screen table uses Metal presentation timestamps and groups intervals by detected scene. Each window covers up to 120 intervals. Scene changes end the previous window and start a new measurement. Windows shorter than 12 intervals are omitted unless they include a dropped or out-of-order presentation. Percentiles use 1 ms bins capped at 250 ms, and the worst time is uncapped. The screen rate includes held pictures. Check the black and white hold counters and the sampled world visibility alongside the rate. Verify smooth motion and sound on the device.
 
-### Build 16 AV Player test
+### Build 17 AV Player test
 
-Use the same iPhone, camera and graphics settings as the previous test. Check both edges of the road at Mist Falls as the trees pass close to the camera. Listen to a sustained engine sound during acceleration and compare it with music and menu sounds.
+Use the same phone, camera and graphics settings as the last test. Follow Laketop Parkway, Midtown Parkway, Mist Falls, Old Central and Seaside Route 765 in one session. Watch the trees by the excavator and both road edges at Mist Falls. Listen to a sustained engine sound during acceleration and check track changes, especially the transition into Old Central.
 
-This build reuses verified vertex data and sends only the shader constants a draw reads. It keeps the original draw order and resolution setting. Track shadows use the full camera width. The effects mixer processes multiple samples together and the game can hand short jobs to idle workers.
+The renderer separates 2D transfers from 3D state. Inline copies used to overwrite the opacity test for foliage. The renderer also matches the Windows threshold for fully opaque leaves and smooths the two scenery materials and their reflections. The test uses the existing draw order, resolution setting and frame clock.
 
-The USB report separates the game update interval, the command buffer wait, Metal encoding, drawable acquisition, queue time and GPU execution. These stages can overlap. Use the displayed frame intervals for FPS. The report associates complete audio windows with individual visits and counts missed notifications, missing blocks and effects jobs over their 5.33 ms budget. It also records the device's thermal state during the test.
+Each SPU context owns its DMA queue and tag state. Short jobs can reuse an idle worker and its cleared allocation. Disc audio reads from a 64 KiB window. Guest streams retain submitted data in pages for loop playback. This avoids allocating a complete song during a course change.
+
+The USB report separates the guest interval, command buffer wait, Metal encoding, drawable acquisition, queue time and GPU execution. Complete thread samples split the guest interval into CPU time on the submitting thread and time off that CPU, including waits and preemption. These stages can overlap. Use displayed frame intervals for FPS. The report counts missed audio notifications, missing blocks and effects jobs over their 5.33 ms budget. It also records the device's thermal state.
 
 Play each built-in course for about 65 seconds after the picture and AV controls appear. Keep the camera, graphics settings and controller input consistent across runs. The first 60 seconds of displayed frames form one sample. Once playback starts, hiding the controls keeps the timer running. Exiting early produces a separate partial sample. A new visit gets its own number even if you select the same course again.
 

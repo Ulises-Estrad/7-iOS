@@ -2,6 +2,25 @@
 #include "rsx_dispatch.h"
 #include <string.h>
 
+// In RR7, libgcm uses slots 2..6 for transfers. cellGcmSys executes these
+// separately via gcm_2d_method. Masking out their slot bits here would make
+// 0x6304 (pitch) and 0xa304/8/c (point and size) overwrite NV4097's alpha
+// state, and inline image pixels overwrite unrelated 3D registers.
+static inline void seven_graphics_method(rsx_dispatch *r,u32 method,u32 arg) {
+    if (method>=0x4000 && method<0xe000) return;
+    rsx_dispatch_method(r,method & (method>=0xe000 ? 0xfffcu : 0x1ffcu),arg);
+}
+
+// Only these incrementing libgcm packets belong entirely to gcm_2d_method.
+// Keep DMA setup, driver/dependency methods and mixed bursts on the slow path.
+static inline int seven_transfer_packet(u32 subchannel,u32 method,u32 count,u32 step) {
+    if (step!=4 || !count) return 0;
+    if (subchannel==3)
+        return (method==0x30c && count==1) || (method==0x300 && count==2);
+    return subchannel==5 && ((method==0x304 && count==3) ||
+                            (method==0x400 && count<=256));
+}
+
 // Run only the register-file backend when it is the sole renderer. Leave
 // control packets, report writes, driver commands and ALL label traffic
 // to cellGcmSys, including bursts that merely straddle a special register.

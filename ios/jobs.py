@@ -41,14 +41,14 @@ def prepare(directory):
 static int seven_short_task(const spu_async_job *j) {
     return j->taskset_ea && j->image_id>=1 && j->image_id<=24;
 }
-static void spu_async_run(spu_async_job* j)''')
+static void spu_async_run(spu_async_job* j, spu_context *scratch)''')
     s = replace(s, '    uint8_t* ls;\n    if (ts_slot) {',
                 '    spu_context *owned=NULL;\n    uint8_t* ls;\n    if (ts_slot) {')
     s = replace(s, '''    } else {
         ls = (uint8_t*)calloc(1, SPU_LS_SIZE);
     }
     if (ls) {''', '''    } else {
-        if (seven_short_task(j)) owned=(spu_context*)malloc(sizeof(*owned));
+        if (seven_short_task(j)) owned=scratch;
         if (owned) {
             spu_context_init(owned,0);
             ls=owned->ls_store;
@@ -60,7 +60,8 @@ static void spu_async_run(spu_async_job* j)''')
                 seven_job_abi(owned,j->fn,NULL,j->args_ea,j->image_id,1,j->have_r3 ? j->r3 : 0,0) :
                 spu_run_lifted_job_abi(j->fn, ls, j->args_ea, j->image_id,''')
     s = replace(s, '        if (!ts_slot) free(ls);',
-                '        if (owned) free(owned);\n        else if (!ts_slot) free(ls);')
+                '        if (!owned && !ts_slot) free(ls);')
+    s = replace(s, 'free(ls); free(j); return;', 'if (!owned && !ts_slot) free(ls); free(j); return;')
     s = replace(s, '''static void* spu_async_thread(void* p) {
     pthread_cleanup_push(seven_worker_exit, NULL);
     spu_async_run((spu_async_job*)p);
@@ -68,16 +69,22 @@ static void spu_async_run(spu_async_job* j)''')
     return NULL;
 }''', '''#include "SevenWorkers.h"
 static void* spu_async_thread(void* p) {
+    // Reuse only the allocation, never the context contents. Each task
+    // runs spu_context_init, then loads its own program and arguments.
+    spu_context *scratch=seven_short_task((spu_async_job*)p)
+        ? (spu_context*)malloc(sizeof(spu_context)) : NULL;
+    pthread_cleanup_push(free, scratch);
     while (p) {
         int reusable=seven_short_task((spu_async_job*)p);
         pthread_cleanup_push(seven_worker_exit, NULL);
-        spu_async_run((spu_async_job*)p);
+        spu_async_run((spu_async_job*)p, scratch);
         pthread_cleanup_pop(1);
         if (!reusable) break;
         g_spu_trampoline_fn=NULL;
         g_spu_pch_n=0;
         p=seven_next_task(500000000L);
     }
+    pthread_cleanup_pop(1);
     return NULL;
 }''')
     s = replace(s, '    /* Same 256 MB reservation,', '''    if (seven_short_task(j)) {
@@ -92,6 +99,8 @@ static void* spu_async_thread(void* p) {
         if (sent) return 1;
     }
     /* Same 256 MB reservation,''')
+    # Non-Darwin entry point in the shared SDK.
+    s = replace(s, 'spu_async_run((spu_async_job*)p);', 'spu_async_run((spu_async_job*)p, NULL);')
     # Only cache the small task images. Keep the source comparison exact
     # and never cache the task's arguments or writable local store.
     begin = s.index('static int spu_workload_start_async(spu_async_job* j)')

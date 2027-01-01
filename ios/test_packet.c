@@ -25,6 +25,34 @@ static void check(u32 method,u32 count,u32 step,u32 slot) {
 int main(void) {
     rsx_dispatch_init(&ref,NULL);
     rsx_dispatch_init(&fast,NULL);
+    // Mist Falls interleaves thousands of 2D transfers with tree geometry.
+    // The two 3D slots alias, transfer state must not clobber any of them.
+    seven_graphics_method(&fast,0x304,1);
+    seven_graphics_method(&fast,0x2308,0x206);
+    seven_graphics_method(&fast,0x30c,255);
+    rsx_dispatch_method(&ref,0x304,1);
+    rsx_dispatch_method(&ref,0x308,0x206);
+    rsx_dispatch_method(&ref,0x30c,255);
+    seven_graphics_method(&fast,0x630c,0x50800);
+    seven_graphics_method(&fast,0x6300,11);
+    seven_graphics_method(&fast,0x6304,0x10001000);
+    seven_graphics_method(&fast,0xa304,12);
+    seven_graphics_method(&fast,0xa308,0x10004);
+    seven_graphics_method(&fast,0xa30c,0x10004);
+    for (unsigned i=0;i<4;++i) seven_graphics_method(&fast,0xa400+i*4,next_word());
+    seven_graphics_method(&fast,0xe920,1);
+    rsx_dispatch_method(&ref,0xe920,1);
+    assert(!memcmp(&ref,&fast,sizeof ref));
+    assert(seven_transfer_packet(3,0x30c,1,4));
+    assert(seven_transfer_packet(3,0x300,2,4));
+    assert(seven_transfer_packet(5,0x304,3,4));
+    assert(seven_transfer_packet(5,0x400,4,4));
+    assert(seven_transfer_packet(5,0x400,256,4));
+    assert(!seven_transfer_packet(5,0x400,257,4));
+    assert(!seven_transfer_packet(5,0x400,4,0));
+    assert(!seven_transfer_packet(5,0x400,0,4));
+    assert(!seven_transfer_packet(3,0x300,3,4));
+    assert(!seven_transfer_packet(0,0x304,3,4));
     assert(!seven_plain_packet(7,0x1eac,1,4));
     assert(!seven_plain_packet(0,0x64,2,4));
     assert(!seven_plain_packet(0,0x50,1,4));

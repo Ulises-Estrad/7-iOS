@@ -20,7 +20,7 @@
 
      /* Walk the FIFO exactly like the RSX: chase the guest-written `put` (an IO
       * offset in the control register), decoding method headers and following
-@@ -1700,8 +1706,31 @@
+@@ -1700,8 +1706,44 @@
              u32 method = w & 0x1FFCu;
              u32 subch  = (w >> 13) & 7;
              if (subch == 7 && method == 0x1EACu && count == 1) {
@@ -41,6 +41,19 @@
 +            // within its mapped one-MiB IO page. Never elide an active
 +            // backend or a method with side effects outside this renderer.
 +            const u32 step=type==0 ? 4u : 0u;
++            if (seven_stream && seven_transfer_packet(subch,method,count,step)) {
++                const u32 first=s_fifo_getoff+4, last=s_fifo_getoff+4*count;
++                if (first>s_fifo_getoff && first<=last && (first>>20)==(last>>20) &&
++                    (put<s_fifo_getoff || last<put)) {
++                    const u32 ea=gcm_io2ea(first);
++                    if (ea) {
++                        for (u32 i=0;i<count;++i)
++                            gcm_2d_method(subch,method+4*i,vm_read32(ea+4*i));
++                        s_fifo_getoff=last+4;
++                        continue;
++                    }
++                }
++            }
 +            if (seven_stream && seven_plain_packet(subch,method,count,step)) {
 +                const u32 first=s_fifo_getoff+4, last=s_fifo_getoff+4*count;
 +                if (first>s_fifo_getoff && first<=last && (first>>20)==(last>>20) &&

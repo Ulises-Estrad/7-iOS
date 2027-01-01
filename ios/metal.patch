@@ -623,9 +623,9 @@
              if (textures[u]) continue;
          }
 +        if (u==0 && !t.cubemap && n_targets && !seven_menu() &&
-+            seven_scenery_mag(g.surfaces[target_slots[0]].pass,seven_shader_id,
++            seven_scenery_filter(g.surfaces[target_slots[0]].pass,seven_shader_id,
 +                              rsx_dsp_reg(&g.rsx,0x08e4),t.filter,t.width,t.height,t.mipmaps))
-+            samplers[u].mag_linear=1;
++            samplers[u].min_linear=samplers[u].mag_linear=1;
          textures[u] = eng_texture_slot(t.location, t.offset, t.format,
                                         t.width, t.height, t.mipmaps, t.pitch,
                                         (int)t.cubemap, t.remap & 0xFFFFu);
@@ -816,7 +816,7 @@
      if (g.fp_cb_cap < fp_bytes) {
          u8* n = (u8*)realloc(g.fp_cb, fp_bytes);
          if (!n) return;
-@@ -1467,18 +1739,46 @@
+@@ -1467,18 +1739,47 @@
      memset(g.fp_cb, 0, fp_bytes);
      if (g.fp_constants.count)
          memcpy(g.fp_cb, g.fp_constants.values, g.fp_constants.count * 16u);
@@ -829,11 +829,13 @@
 +                                seven_shader_id,seven_frame_display());
 +    }
      { float* alpha = (float*)(g.fp_cb + nslots * 16u);
-       alpha[0] = rsx_fp_alpha_ref(rs.alpha_ref_raw, rs.alpha_ref_format);
+-      alpha[0] = rsx_fp_alpha_ref(rs.alpha_ref_raw, rs.alpha_ref_format);
 -      alpha[1] = alpha[2] = alpha[3] = 0.0f; }
 -
 -    /* The depth attachment is cleared the first time it is bound, so a title
 -     * that never clears its shadow zeta still tests against something. */
++      alpha[0] = seven_alpha_reference(rs.alpha_func,
++                    rsx_fp_alpha_ref(rs.alpha_ref_raw, rs.alpha_ref_format));
 +      // WPOS and unnormalized sampling use the guest pixel grid, even when
 +      // the phone output, fitted menu and internal world have different sizes.
 +      alpha[4]=W/view.w;
@@ -868,7 +870,7 @@
          g.zdepths[zslot].had_write = 0;
      }
  
-@@ -1486,41 +1786,39 @@
+@@ -1486,41 +1787,39 @@
      for (u32 i = 0; i < n_targets; i++) handles[i] = g.surfaces[targets[i]].handle;
      g.be->bind_targets(g.be->user, handles, n_targets, depth_handle);
      g.be->bind_pipeline(g.be->user, pipeline);
@@ -936,7 +938,7 @@
      /* Counted only when the draw ran the guest's OWN programs, which is what
       * the test hook means: a draw through the built-in pair is a draw, not
       * evidence that the decompile-translate-compile path worked. */
-@@ -1535,7 +1833,7 @@
+@@ -1535,7 +1834,7 @@
      (void)user; (void)r;
      if (!g.ready) return;
      u32 targets[RSX_BE_MAX_COLOR_TARGETS];
@@ -945,7 +947,7 @@
      if (!n_targets) return;
  
      if (mask & (RSX_CLEAR_COLOR_R | RSX_CLEAR_COLOR_G |
-@@ -1557,7 +1855,7 @@
+@@ -1557,7 +1856,7 @@
          rsx_dsp_surface sf;
          rsx_dsp_get_surface(&g.rsx, &sf);
          const u32 zslot = eng_zdepth_get(sf.zeta_location, sf.zeta_offset,
@@ -954,7 +956,7 @@
          if (zslot == ENG_INVALID) return;
          u32 flags = 0;
          if (mask & RSX_CLEAR_DEPTH)   flags |= RSX_BE_CLEAR_DEPTH;
-@@ -1569,8 +1867,9 @@
+@@ -1569,8 +1868,9 @@
          g.be->clear_depth_stencil(g.be->user, g.zdepths[zslot].handle, flags,
                                    zs ? (float)(zs >> 8) / 16777215.0f : 1.0f,
                                    (u8)(zs & 0xFFu));
@@ -965,7 +967,7 @@
              /* A clear invalidates the older published depth image; the next
               * texture consumer resolves the newly written pass exactly once. */
              g.zdepths[zslot].had_write = 0;
-@@ -1579,27 +1878,23 @@
+@@ -1579,27 +1879,23 @@
      }
  }
  
@@ -1007,7 +1009,7 @@
      if (getenv("PS3RECOMP_METAL_FRAME_DUMP") && g.frames % 120 == 0) {
          u32 current = eng_current_surface();
          fprintf(stderr, "[rsx capture] frame=%u buffer=%u selected=%u current=%u draws=%u surfaces=%u\n",
-@@ -1609,8 +1904,19 @@
+@@ -1609,8 +1905,19 @@
                      i, g.surfaces[i].location, g.surfaces[i].offset,
                      g.surfaces[i].w, g.surfaces[i].h, g.surfaces[i].handle);
      }
@@ -1027,7 +1029,7 @@
      g.frames++;
      g.last_guest_draws = g.guest_draws;
      g.guest_draws = 0;
-@@ -1692,8 +1998,12 @@
+@@ -1692,8 +1999,12 @@
          if (g.pipelines[i].handle) g.be->pipeline_release(g.be->user, g.pipelines[i].handle);
      for (u32 i = 0; i < g.n_surfaces; i++)
          if (g.surfaces[i].handle) g.be->color_target_release(g.be->user, g.surfaces[i].handle);
@@ -1041,12 +1043,10 @@
      if (g.ready && g.be->shutdown) g.be->shutdown(g.be->user);
  
      rsx_draw_engine_set_guest_memory(NULL, NULL);
-@@ -1704,6 +2014,15 @@
-     const rsx_draw_backend* be = g.be;
-     memset(&g, 0, sizeof g);
+@@ -1706,17 +2017,19 @@
      g.be = be;
-+}
-+
+ }
+
 +#include "SevenPacket.h"
 +int SevenDecodePacket(u32 method,u32 count,u32 step,u32 address) {
 +    if (!g.ready || !vm_base || !address || count>2047 ||
@@ -1054,10 +1054,24 @@
 +        return 0;
 +    seven_dispatch_packet(&g.rsx,method,count,step,vm_base+address);
 +    return 1;
++}
++
+ void rsx_draw_engine_method(u32 method, u32 arg)
+ {
+     if (!g.ready) return;
+-    /* The subchannel is a binding slot, not an engine selector, and a title
+-     * whose SPU-built command lists bind NV4097 elsewhere would otherwise
+-     * store its state in the wrong register bank.  Standard NV4097 methods
+-     * (< 0x2000) strip the subchannel with & 0x1FFC.  Driver methods
+-     * (0xE9xx, 0xEBxx) encode the subchannel bits as part of the address;
+-     * preserve them with the wider mask. */
+-    u32 m = (method >= 0xE000u) ? (method & 0xFFFCu) : (method & 0x1FFCu);
+-    rsx_dispatch_method(&g.rsx, m, arg);
++    seven_graphics_method(&g.rsx,method,arg);
  }
 
- void rsx_draw_engine_method(u32 method, u32 arg)
-@@ -1730,6 +2049,10 @@
+ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
+@@ -1730,6 +2043,10 @@
      d->width = width;
      d->height = height;
      d->valid = width && height;
@@ -1098,7 +1112,17 @@
      if (s_depth && create_depth() != 0)
          fprintf(stderr, "[RSX metal] depth/stencil resize to %ux%u failed; "
                          "the old buffer stays bound\n", w, h);
-@@ -2098,7 +2101,7 @@
+@@ -863,7 +866,8 @@
+     if (s_fp_consts.count)
+         memcpy(fp, s_fp_consts.values, s_fp_consts.count * 16u);
+     float* alpha = (float*)(fp + nslots * 16u);
+-    alpha[0] = rsx_fp_alpha_ref(st->alpha_ref, st->surface_format & 0x1Fu);
++    alpha[0] = seven_alpha_reference(st->alpha_func,
++                 rsx_fp_alpha_ref(st->alpha_ref, st->surface_format & 0x1Fu));
+     alpha[1] = alpha[2] = alpha[3] = 0.0f;
+
+     d->vs_idx = vs; d->fs_idx = fs;
+@@ -2098,7 +2102,7 @@
      u32 depth;
      u32 pipeline;
      MTLPrimitiveType topology;
@@ -1107,7 +1131,7 @@
      u32 ib_off, index_count;
      u32 vs_cb_off, vs_cb_bytes;
      u32 ps_cb_off, ps_cb_bytes;
-@@ -2122,9 +2125,33 @@
+@@ -2122,9 +2126,33 @@
  
  static u8* s_eng_stage;
  static u32 s_eng_stage_used, s_eng_stage_cap;
@@ -1141,7 +1165,7 @@
  
  /* The blit and depth-resolve helpers, and their sampler. */
  static id<MTLLibrary>             s_eng_helper_lib;
-@@ -2143,11 +2170,7 @@
+@@ -2143,11 +2171,7 @@
  "    o.uv = float2(p.x, 1.0 - p.y);\n"
  "    return o;\n"
  "}\n"
@@ -1154,7 +1178,7 @@
  "fragment float eng_depth_fs(BOut i [[stage_in]],\n"
  "                            depth2d<float> src [[texture(0)]],\n"
  "                            sampler s [[sampler(0)]]) {\n"
-@@ -2171,6 +2194,28 @@
+@@ -2171,6 +2195,28 @@
  static id<MTLTexture> eng_obj(u32 handle)
  {
      return (handle && handle <= s_eng_obj_count) ? s_eng_obj[handle - 1] : nil;
@@ -1183,7 +1207,7 @@
  }
 
  /* Recorded commands resolve numeric handles during encoding. Do not recycle
-@@ -2228,6 +2273,7 @@
+@@ -2228,6 +2274,7 @@
  
  static int eng_stage_reserve(u32 bytes, u32* out_off)
  {
@@ -1191,7 +1215,7 @@
      const u32 start = (s_eng_stage_used + ENG_ALIGN - 1u) & ~(ENG_ALIGN - 1u);
      if ((u64)start + bytes > ENG_STAGE_MAX) {
          /* Submit and wait rather than drop the rest of the frame; everything
-@@ -2235,13 +2281,26 @@
+@@ -2235,13 +2282,26 @@
          eng_encode_and_commit(nil);
          return eng_stage_reserve(bytes, out_off);
      }
@@ -1223,7 +1247,7 @@
      }
      *out_off = start;
      s_eng_stage_used = start + bytes;
-@@ -2269,6 +2328,14 @@
+@@ -2269,6 +2329,14 @@
                  [[err localizedDescription] UTF8String]);
          return -1;
      }
@@ -1238,7 +1262,7 @@
      MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
      sd.minFilter = MTLSamplerMinMagFilterNearest;
      sd.magFilter = MTLSamplerMinMagFilterNearest;
-@@ -2292,8 +2359,13 @@
+@@ -2292,8 +2360,13 @@
      memset(s_eng_obj_retired, 0, sizeof s_eng_obj_retired);
      s_eng_pipe_count = s_eng_func_count = s_eng_samp_count = s_eng_view_count = 0;
      s_eng_rec_count = 0;
@@ -1253,7 +1277,7 @@
      s_eng_helper_lib = nil;
      s_eng_blit_pso = nil;
      s_eng_depth_pso = nil;
-@@ -2613,7 +2685,9 @@
+@@ -2613,7 +2686,9 @@
  
  static int eng_sampler_slot(const rsx_be_sampler_desc* d)
  {
@@ -1264,7 +1288,7 @@
                    | ((u64)d->mip_linear << 2) | ((u64)d->mip_present << 3)
                    | ((u64)d->wrap_s << 4) | ((u64)d->wrap_t << 8)
                    | ((u64)d->wrap_r << 12)
-@@ -2627,11 +2701,13 @@
+@@ -2627,11 +2702,13 @@
                                   : MTLSamplerMinMagFilterNearest;
      sd.magFilter = d->mag_linear ? MTLSamplerMinMagFilterLinear
                                   : MTLSamplerMinMagFilterNearest;
@@ -1280,7 +1304,7 @@
      sd.sAddressMode = gcm_wrap_to_metal(d->wrap_s);
      sd.tAddressMode = gcm_wrap_to_metal(d->wrap_t);
      sd.rAddressMode = gcm_wrap_to_metal(d->wrap_r);
-@@ -2661,6 +2737,10 @@
+@@ -2661,6 +2738,10 @@
  static void eng_bind_vs_constants(void* user, const void* data, u32 bytes)
  {
      (void)user;
@@ -1291,7 +1315,7 @@
      if (!eng_stage_copy(data, bytes, &s_eng_pending.vs_cb_off)) bytes = 0;
      s_eng_pending.vs_cb_bytes = bytes;
  }
-@@ -2668,6 +2748,9 @@
+@@ -2668,6 +2749,9 @@
  static void eng_bind_ps_constants(void* user, const void* data, u32 bytes)
  {
      (void)user;
@@ -1301,7 +1325,7 @@
      if (!eng_stage_copy(data, bytes, &s_eng_pending.ps_cb_off)) bytes = 0;
      s_eng_pending.ps_cb_bytes = bytes;
  }
-@@ -2716,14 +2799,16 @@
+@@ -2716,14 +2800,16 @@
      (void)user;
      if (!vertex_count || !stride) return;
      if (s_eng_rec_count >= ENG_MAX_RECORDS) { s_eng_dropped++; return; }
@@ -1323,7 +1347,7 @@
      r->kind         = ENG_REC_DRAW;
      r->topology     = topo_to_metal(topology);
      r->vb_off       = vb_off;
-@@ -2767,37 +2852,60 @@
+@@ -2767,37 +2853,60 @@
  
  /* ---- replay -------------------------------------------------------------- */
  
@@ -1408,7 +1432,7 @@
      }
      /* An indexed draw is really indexed here: the index buffer is what keeps a
       * strip's shared vertices from being fetched and uploaded per triangle.
-@@ -2807,11 +2915,12 @@
+@@ -2807,11 +2916,12 @@
          [enc drawIndexedPrimitives:r->topology
                          indexCount:r->index_count
                           indexType:MTLIndexTypeUInt32
@@ -1422,7 +1446,7 @@
  }
 
  /* Is this record aimed at exactly these colour attachments, in this order? */
-@@ -2826,8 +2935,65 @@
+@@ -2826,8 +2936,65 @@
   * clears immediately ahead of it folded into its load actions. A clear whose
   * targets the following draw does not share becomes a pass of its own, which
   * is what keeps a mid-frame clear ordered against the draws around it. */
@@ -1490,7 +1514,7 @@
      u32 i = 0;
      while (i < s_eng_rec_count) {
          if (s_eng_rec[i].kind == ENG_REC_DEPTH_RESOLVE) {
-@@ -2860,9 +3026,16 @@
+@@ -2860,9 +3027,16 @@
          u32 cd = 0, ds_flags = 0;
          float cdepth = 1.0f;
          u8 cstencil = 0;
@@ -1507,7 +1531,7 @@
              if (r->kind == ENG_REC_CLEAR_COLOR) {
                  u32 k = 0;
                  while (k < n_cc && cc_surf[k] != r->rt[0]) k++;
-@@ -2875,8 +3048,8 @@
+@@ -2875,8 +3049,8 @@
                  if (have_clear_ds && r->depth != cd) break;
                  cd = r->depth;
                  ds_flags |= r->clear_flags;
@@ -1518,7 +1542,7 @@
                  have_clear_ds = 1;
              }
              i++;
-@@ -2938,25 +3111,39 @@
+@@ -2938,25 +3112,39 @@
                  rp.colorAttachments[k].clearColor =
                      MTLClearColorMake(cc_rgba[cleared][0], cc_rgba[cleared][1],
                                        cc_rgba[cleared][2], cc_rgba[cleared][3]);
@@ -1561,7 +1585,7 @@
          if (!attach) {
              rp.renderTargetWidth  = [zbuf width];
              rp.renderTargetHeight = [zbuf height];
-@@ -2972,24 +3159,92 @@
+@@ -2972,24 +3160,92 @@
                     eng_record_targets_are(&s_eng_rec[i], rt, nrt)) i++;
              continue;
          }
@@ -1657,7 +1681,7 @@
      if (!s_eng_blit_pso || s_eng_blit_pso_fmt != [dst pixelFormat]) {
          MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
          pd.vertexFunction   = [s_eng_helper_lib newFunctionWithName:@"eng_fullscreen_vs"];
-@@ -3000,7 +3255,7 @@
+@@ -3000,7 +3256,7 @@
          if (!s_eng_blit_pso) {
              fprintf(stderr, "[rsx engine/metal] present pipeline failed: %s\n",
                      [[err localizedDescription] UTF8String]);
@@ -1666,7 +1690,7 @@
          }
          s_eng_blit_pso_fmt = [dst pixelFormat];
      }
-@@ -3009,57 +3264,91 @@
+@@ -3009,57 +3265,91 @@
      rp.colorAttachments[0].loadAction  = MTLLoadActionDontCare;
      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
      id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
@@ -1787,7 +1811,7 @@
              }];
              [cb commit];
          } else {
-@@ -3190,8 +3479,14 @@
+@@ -3190,8 +3480,14 @@
  
          int rc;
  #if TARGET_OS_IPHONE
@@ -1804,7 +1828,7 @@
  #else
          rc = s_headless ? create_offscreen() : create_window(title);
  #endif
-@@ -3342,7 +3637,11 @@
+@@ -3342,7 +3638,11 @@
      /* Under the draw engine the frame belongs to it: a host that drives the
       * flip itself (the harness, the boot smoke title) calls here, and a title
       * whose FIFO carries 0xE944 presents through the engine's own sink. */
@@ -1817,7 +1841,7 @@
      /* Block only when MTL_MAX_INFLIGHT frames are already queued. */
      if (!s_headless) dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_FOREVER);
      @autoreleasepool {
-@@ -3421,7 +3720,7 @@
+@@ -3421,7 +3721,7 @@
          }
          if (enc) [enc endEncoding];
  

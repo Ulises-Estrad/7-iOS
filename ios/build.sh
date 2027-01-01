@@ -34,6 +34,8 @@ clang -O2 ../ios/test_pacing.c -o test_pacing
 ./test_pacing
 clang -O2 ../ios/test_audio.c -o test_audio
 ./test_audio
+clang++ -std=c++20 -O2 -I../windows/host ../ios/test_atrac_source.cpp -o test_atrac_source
+./test_atrac_source test_atrac_source.tmp
 clang -O2 -I../shared ../ios/test_scanout.c -o test_scanout
 ./test_scanout
 clang -O2 ../ios/test_disc.c -o test_disc
@@ -42,6 +44,8 @@ clang++ -std=c++20 -O2 -ffp-contract=off ../ios/test_replay_math.cpp -o test_rep
 ./test_replay_math
 clang -O2 -ffp-contract=off -Isdk/include -Isdk/runtime/spu ../ios/test_spu.c -o test_spu
 ./test_spu
+clang -O2 -pthread -Isdk/include -Isdk/runtime/spu ../ios/test_mfc.c -o test_mfc
+./test_mfc
 clang++ -std=c++20 -O1 ../shared/test_graphics.cpp -o test_graphics
 ./test_graphics
 python3 ../ios/prepare.py

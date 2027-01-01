@@ -129,6 +129,12 @@ class Timing(unittest.TestCase):
         self.assertEqual((audio["gaps"], audio["blocks"], audio["queueFull"]), (2,1875,2))
         self.assertEqual((effects["jobs"], effects["slow"], effects["longest"]), (1873,9,1))
         self.assertEqual(states, [1,2])
+        self.assertEqual(cpu["samples"], 0)
+        timed = log.replace("overCPU=6", "overCPU=6 cpuSamples=120 threadMs=2.50")
+        split = next(diagnostic_windows(timed))[2]
+        self.assertEqual((split["runTotal"], split["wallTotal"], split["samples"]), (300,600,120))
+        incomplete = timed.replace("cpuSamples=120", "cpuSamples=119")
+        self.assertFalse(next(diagnostic_windows(incomplete))[2]["samples"])
 
     def test_phases(self):
         row = ("screen phase={} intervals={} elapsedMs={} p95=17 p99=33 worst=50.01 "

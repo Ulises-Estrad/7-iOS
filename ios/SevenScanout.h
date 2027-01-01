@@ -201,13 +201,22 @@ static inline void seven_world_projection(float xf[8], RR7Display d, unsigned w,
     else xf[1]/=ratio;
 }
 
-// Point sampling the track material up close turns individual leaf texels
-// into large squares. Only change magnification for mipmapped scenery.
-// Preserve the guest minification, LOD, alpha and depth choices.
-static inline int seven_scenery_mag(unsigned pass,unsigned vs,unsigned fp,
-                                    unsigned filter,unsigned w,unsigned h,unsigned mips) {
-    return pass==RR7_WORLD && vs==0xf8e3a0b5u && fp==0x043d0501u &&
-           (filter&0x07070000u)==0x01050000u && w>=128 && h>=128 && mips>1;
+// The Windows shader lets fully opaque foliage survive interpolation
+// error at GEQUAL 255. Match that endpoint in both Metal upload paths.
+// The adjacent 254/255 level, the soft fringe and every other test stay exact.
+static inline float seven_alpha_reference(unsigned func, float ref) {
+    return (func & 7u) == 6u && ref == 1.f ? ref - .000001f : ref;
+}
+
+// The Windows renderer filters both sides of the mip transition. Use
+// that sampling for the two captured scenery passes and their mirror
+// textures only. Leave the HUD, shadows, LOD bounds and cutout masks alone.
+static inline int seven_scenery_filter(unsigned pass,unsigned vs,unsigned fp,
+                                       unsigned filter,unsigned w,unsigned h,unsigned mips) {
+    if ((filter&0x07070000u)!=0x01050000u || w<128 || h<128 || mips<2) return 0;
+    if (pass==RR7_REFLECTION) return vs==0x6384ec2du && fp==0x043d6601u;
+    return pass==RR7_WORLD && ((vs==0xf8e3a0b5u && fp==0x043d0501u) ||
+                               (vs==0xe4b2efe3u && fp==0x043d8401u));
 }
 
 // The projected shadow is a square in a four-column atlas. The guest

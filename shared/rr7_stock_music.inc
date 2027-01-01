@@ -63,14 +63,17 @@ bool open_race_track(uint32_t slot, State& decoder)
         std::memcmp(riff.data(), "RIFF", 4)) return false;
     const uint64_t riff_size = uint64_t(le32(riff.data()+4)) + 8;
     if (riff_size < riff.size() || riff_size > stream_size || riff_size > max_file) return false;
-    decoder.bytes.resize(riff_size);
-    if (!read_archive(archive, start, decoder.bytes.data(), decoder.bytes.size()) ||
-        parse(decoder.bytes.data(), uint32_t(riff_size), decoder.t) ||
-        decoder.t.channels != 6 || decoder.t.rate != Rate || !decoder.t.has_loop) return false;
+    // Read only through the data chunk header. Seekable disc audio is
+    // decoded from a single 64 KiB window, even for a long looping track.
+    std::array<uint8_t, 4096> header;
+    const auto n = std::min<size_t>(riff_size, header.size());
+    if (!read_archive(archive, start, header.data(), n) ||
+        parse(header.data(), uint32_t(n), decoder.t) ||
+        decoder.t.channels != 6 || decoder.t.rate != Rate || !decoder.t.has_loop ||
+        !decoder.bytes.archive(std::move(archive), start, decoder.t.file_size)) return false;
 
     auto& ffmpeg = rr7_ffmpeg::api();
     if (!ffmpeg.ready) return false;
-    decoder.pcm.resize(decoder.t.channels * frame_samples);
     decoder.full = true;
     decoder.valid_prefix = decoder.t.file_size;
     decoder.packet = ffmpeg.av_packet_alloc();

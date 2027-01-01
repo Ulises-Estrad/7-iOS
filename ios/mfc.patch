@@ -1,0 +1,200 @@
+--- a/runtime/spu/spu_context.h
++++ b/runtime/spu/spu_context.h
+@@ -164,6 +164,29 @@
+     volatile long lock;  /* spu_channel_write/read: producer and consumer are different host threads */
+ } spu_channel;
+
++// One controller per emulated SPU, including stack and short-lived jobs.
++// The DMA state follows the context through a worker handoff and resets in
++// spu_context_init. No lookup, persistent slot or cross-job fallback.
++#define MFC_QUEUE_DEPTH     16
++typedef struct mfc_cmd {
++    uint32_t lsa;       /* Local store address */
++    uint64_t ea;        /* Effective (main memory) address: EAH << 32 | EAL */
++    uint32_t size;      /* Transfer size in bytes */
++    uint32_t tag;       /* Tag group ID (0-31) */
++    uint32_t cmd;       /* Command opcode (MFC_PUT_CMD, MFC_GET_CMD, etc.) */
++
++    /* Status */
++    int      active;    /* 1 = pending, 0 = completed/free */
++} mfc_cmd;
++
++typedef struct mfc_engine {
++    mfc_cmd     queue[MFC_QUEUE_DEPTH];
++    uint32_t    queue_count;
++
++    /* Per-tag completion tracking (bitmask: bit N = tag N completed) */
++    uint32_t    tag_completed;
++} mfc_engine;
++
+ /* ---------------------------------------------------------------------------
+  * SPU execution context
+  * -----------------------------------------------------------------------*/
+@@ -390,7 +413,14 @@
+      * manager then ran its buffer loop a second time on the job's registers
+      * and died in its own assert (the song-freeze). */
+     uint32_t drain_ret_pc;
++
++    mfc_engine mfc;
+ } spu_context;
++
++static inline mfc_engine* mfc_for(spu_context* ctx)
++{
++    return &ctx->mfc;
++}
+
+ /* Reserved LS addresses (inside the kernel area, below the 0xA00 policy-module
+  * base) that the HLE kernel plants as exitToKernelAddr / selectWorkloadAddr in
+@@ -422,6 +452,7 @@
+     ctx->ls     = ctx->ls_store;   /* a raw SPU repoints this at guest memory */
+     ctx->spu_id = spu_id;
+     ctx->status = SPU_STATUS_STOPPED;
++    ctx->mfc.tag_completed = UINT32_MAX;
+ }
+
+ /* ---------------------------------------------------------------------------
+--- a/runtime/spu/spu_dma.h
++++ b/runtime/spu/spu_dma.h
+@@ -73,25 +73,8 @@
+     return 1;
+ }
+
+-/* MFC queue depth */
+-#define MFC_QUEUE_DEPTH     16
+-
+ /* Maximum DMA transfer size per element */
+ #define MFC_MAX_DMA_SIZE    (16 * 1024)
+-
+-/* ---------------------------------------------------------------------------
+- * MFC command entry
+- * -----------------------------------------------------------------------*/
+-typedef struct mfc_cmd {
+-    uint32_t lsa;       /* Local store address */
+-    uint64_t ea;        /* Effective (main memory) address: EAH << 32 | EAL */
+-    uint32_t size;      /* Transfer size in bytes */
+-    uint32_t tag;       /* Tag group ID (0-31) */
+-    uint32_t cmd;       /* Command opcode (MFC_PUT_CMD, MFC_GET_CMD, etc.) */
+-
+-    /* Status */
+-    int      active;    /* 1 = pending, 0 = completed/free */
+-} mfc_cmd;
+
+ /* DMA list element (used by PUTL/GETL) */
+ typedef struct mfc_list_element {
+@@ -104,17 +87,6 @@
+     uint32_t size_and_flags;
+     uint32_t eal;
+ } mfc_list_element;
+-
+-/* ---------------------------------------------------------------------------
+- * MFC DMA engine state
+- * -----------------------------------------------------------------------*/
+-typedef struct mfc_engine {
+-    mfc_cmd     queue[MFC_QUEUE_DEPTH];
+-    uint32_t    queue_count;
+-
+-    /* Per-tag completion tracking (bitmask: bit N = tag N completed) */
+-    uint32_t    tag_completed;
+-} mfc_engine;
+
+ /* External: pointer to host mapping of PS3 main memory.
+  * Must be set by the VM manager before any DMA. */
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -287,93 +287,11 @@
+     return halted;
+ }
+
+-/* ===========================================================================
+- * Per-context MFC engine registry
+- *
+- * One MFC engine per live SPU context, in a small table. A thread group starts
+- * all of its threads at once and each one arrives here on its first DMA, so the
+- * table is written concurrently by as many host threads as the group has.
+- *
+- * Two rules keep that safe without putting a lock on the lookup, which every
+- * MFC channel access goes through:
+- *
+- *   - A slot's owner field is written only by the thread that owns the context
+- *     in it: the claim below, and the release when that context is done. Every
+- *     reader is comparing the field against ITS OWN context pointer, so a read
+- *     that races a claim either matches (its own slot, which only it can have
+- *     written) or does not, and can never be handed another context's engine.
+- *   - Choosing which free slot to claim is done under a lock. It used to be a
+- *     scan followed by a store, and two threads that scanned before either
+- *     stored both took the same slot and then shared one engine's queue and tag
+- *     state -- one SPU's tag wait satisfied by the other SPU's transfer.
+- * ===========================================================================*/
+-#define SPU_MAX_CONTEXTS 8
+-
+-typedef struct {
+-    spu_context* volatile ctx;
+-    mfc_engine   mfc;
+-} spu_mfc_slot;
+-
+-static spu_mfc_slot s_mfc_slots[SPU_MAX_CONTEXTS];
+-static SRWLOCK      s_mfc_claim_lock = SRWLOCK_INIT;
+-
+-static mfc_engine* mfc_for(spu_context* ctx)
+-{
+-    for (int i = 0; i < SPU_MAX_CONTEXTS; i++)
+-        if (s_mfc_slots[i].ctx == ctx)
+-            return &s_mfc_slots[i].mfc;
+-
+-    /* No slot yet: take one. The engine is initialized before the slot is
+-     * published, so it is never visible to anyone in a half-reset state. */
+-    mfc_engine* e = NULL;
+-    AcquireSRWLockExclusive(&s_mfc_claim_lock);
+-    for (int i = 0; i < SPU_MAX_CONTEXTS && !e; i++) {
+-        if (s_mfc_slots[i].ctx != NULL) continue;
+-        mfc_engine_init(&s_mfc_slots[i].mfc);
+-        s_mfc_slots[i].ctx = ctx;
+-        e = &s_mfc_slots[i].mfc;
+-    }
+-    if (!e) {
+-        /* Out of slots: fall back to a shared engine (correct for single-SPU).
+-         * Reachable only with more than SPU_MAX_CONTEXTS contexts running at
+-         * the same time, which is more SPUs than the machine has -- and the
+-         * sharing is silent, so say it once. Its one-time init is inside the
+-         * lock as well, or two threads arriving together would each memset an
+-         * engine the other is already using. */
+-        static mfc_engine fallback;
+-        static int fallback_init = 0;
+-        if (!fallback_init) {
+-            mfc_engine_init(&fallback);
+-            fallback_init = 1;
+-            fprintf(stderr, "[SPU] more than %d contexts hold an MFC engine at "
+-                    "once; the rest share one\n", SPU_MAX_CONTEXTS);
+-            fflush(stderr);
+-        }
+-        e = &fallback;
+-    }
+-    ReleaseSRWLockExclusive(&s_mfc_claim_lock);
+-    return e;
+-}
+-
+-/* Give the slot `ctx` holds back to the table, called when its context is done.
+- * Slots used to be claimed and never released, so a title with more SPU
+- * contexts over its life than there are slots ran the rest of them on the
+- * shared fallback engine -- and by then it is not a fresh engine but whatever
+- * tag and queue state the previous owners left in it.
+- *
+- * Only the owner calls this, and only after its SPU has stopped, so the engine
+- * is idle. The next claimant re-initializes it. A context that never issued a
+- * DMA holds no slot and this is a scan that finds nothing. */
++// Emulated DMA queues are private to their context. The atomic reservation
++// lock below still coordinates writes to shared guest memory across SPUs.
+ void spu_mfc_release(spu_context* ctx)
+ {
+-    if (!ctx) return;
+-    AcquireSRWLockExclusive(&s_mfc_claim_lock);
+-    for (int i = 0; i < SPU_MAX_CONTEXTS; i++) {
+-        if (s_mfc_slots[i].ctx != ctx) continue;
+-        s_mfc_slots[i].ctx = NULL;
+-        break;
+-    }
+-    ReleaseSRWLockExclusive(&s_mfc_claim_lock);
++    if (ctx) mfc_engine_init(mfc_for(ctx));
+ }
+
+ /* ===========================================================================

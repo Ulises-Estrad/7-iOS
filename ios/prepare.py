@@ -40,6 +40,11 @@ patch(pad, '    pad_poll_sdl2();', """    extern void SevenPollPads(PadHostState
 # Install the POSIX implementation in the pinned SDK build tree.
 sem = Path('sdk/runtime/syscalls/sys_semaphore.c')
 threads = 'sdk/runtime/syscalls/sys_ppu_thread.c'
+# The host stack holds translated calls only. The guest has its own guarded
+# memory below. 256 MiB per PPU thread competes with new tracks and Metal
+# allocations for contiguous address space on a phone.
+patch(threads, '#define PPU_HOST_STACK_BYTES  (256u * 1024u * 1024u)',
+               '#define PPU_HOST_STACK_BYTES  (32u * 1024u * 1024u)')
 sem.with_name('SevenThread.h').write_bytes((Path(__file__).parent/'SevenThread.h').read_bytes())
 if 'seven_guest_stack_size(' not in Path(threads).read_text():
     patch(threads, 'int64_t sys_ppu_thread_create(ppu_context* ctx)',
@@ -219,6 +224,9 @@ if '#include "SevenAudio.h"' not in audio.read_text():
 
 from storage import install_storage
 install_storage(Path("sdk/libs/system/cellSaveData.c"))
+
+if 'mfc_engine mfc;' not in Path('sdk/runtime/spu/spu_context.h').read_text():
+    sdk_patch('mfc.patch')
 
 # A reserving worker must leave the coherence list before Darwin unmaps its stack.
 coh=Path('sdk/runtime/spu/spu_coherency.c')

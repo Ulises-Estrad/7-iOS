@@ -133,6 +133,7 @@ unit.write_bytes(b'extern "C" void SevenIntro(unsigned);\n' + replace_once(
     unit.read_bytes(), call, call + b'\n        SevenIntro(vm_read32(ctx->gpr[29] + 0x28));'))
 
 
+Path('AtracSource.h').write_bytes((host/'AtracSource.h').read_bytes())
 for kind in ['adec', 'vdec', 'atrac']:
     name = kind + '_overrides.cpp'
     Path(name).write_text((host / name).read_text())
@@ -208,6 +209,7 @@ extern "C" void SevenLog(const char *, ...);
 """ + raw[:begin] + b"""{
         const unsigned put = (unsigned)ctx->gpr[0];
         const auto submitted=std::chrono::steady_clock::now();
+        const auto activeAtPut=seven_thread_cpu_ns();
         SevenBeginPut();
         SevenScene(vm_read32(0x103996e4));
         """ + raw[begin:end] + b"""
@@ -220,28 +222,38 @@ extern "C" void SevenLog(const char *, ...);
         // Split actual bank retire latency from everything the guest did
         // since release of its previous bank, including its own waits.
         static thread_local std::chrono::steady_clock::time_point previous;
-        static thread_local unsigned visit, n, slow;
+        static thread_local unsigned visit, n, slow, sampled;
+        static thread_local uint64_t priorCPU, activeNS;
+        const auto activeAtRelease=seven_thread_cpu_ns();
         static thread_local double guest, wait, highGuest, highWait;
         const unsigned session=SevenDiscSession();
         if (visit!=session) {
             visit=session;
-            n=slow=0;
+            n=slow=sampled=0;
+            activeNS=0;
             guest=wait=highGuest=highWait=0;
         } else if (session) {
             const double work=SevenMs(submitted-previous).count();
+            if (priorCPU && activeAtPut>=priorCPU) {
+                activeNS+=activeAtPut-priorCPU;
+                ++sampled;
+            }
             guest+=work;
             wait+=ms;
             if (work>highGuest) highGuest=work;
             if (ms>highWait) highWait=ms;
             slow+=work+ms>1000./60.;
             if (++n==120) {
-                SevenLog("bank stream=%u visit=%u n=%u guest=%.2f wait=%.2f maxGuest=%.2f maxWait=%.2f overCPU=%u",
-                         session&255u,session>>8,n,guest/n,wait/n,highGuest,highWait,slow);
-                n=slow=0;
+                SevenLog("bank stream=%u visit=%u n=%u guest=%.2f wait=%.2f maxGuest=%.2f maxWait=%.2f overCPU=%u cpuSamples=%u threadMs=%.2f",
+                         session&255u,session>>8,n,guest/n,wait/n,highGuest,highWait,slow,
+                         sampled,sampled ? double(activeNS)/sampled/1e6 : 0.);
+                n=slow=sampled=0;
+                activeNS=0;
                 guest=wait=highGuest=highWait=0;
             }
         }
         previous=released;
+        priorCPU=activeAtRelease;
         sum+=ms;
         if (ms>maximum) maximum=ms;
         ++count;

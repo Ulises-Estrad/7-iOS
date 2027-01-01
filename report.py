@@ -85,6 +85,13 @@ def diagnostic_windows(log):
                 if not all(k in row for k in (*fields, late)):
                     continue
                 n = int(row["n"])
+                if (kind == "bank" and row.get("cpuSamples") == n and
+                        "threadMs" in row and 0 <= row["threadMs"] <= row["guest"] + .1):
+                    # Only include complete samples. Older devices/logs may
+                    # have no per-thread CPU clock, so keep their prior output.
+                    agg["runTotal"] += min(row["threadMs"], row["guest"])*n
+                    agg["wallTotal"] += row["guest"]*n
+                    agg["samples"] += n
                 agg["frames"] += n
                 agg["over"] += int(row[late])
                 for k in fields:
@@ -115,9 +122,14 @@ def print_diagnostics(log):
         for tag, agg in (("CPU", cpu), ("Metal", gpu)):
             n = agg["frames"]
             if n:
-                means = " ".join(f"{k}={v/n:.2f}" for k, v in agg.items() if k not in ("frames", "over"))
+                means = " ".join(f"{k}={v/n:.2f}" for k, v in agg.items() if k not in ("frames", "over", "samples", "runTotal", "wallTotal"))
                 print(f"{prefix} | {tag} mean ms {means} | over 16.67 ms on "
                       f"{'CPU' if tag == 'CPU' else 'GPU'} {agg['over']}/{n}")
+        if cpu["samples"]:
+            active = cpu["runTotal"]/cpu["samples"]
+            waiting = cpu["wallTotal"]/cpu["samples"] - active
+            print(f"{prefix} | guest thread running {active:.2f} ms | "
+                  f"off CPU {waiting:.2f} ms | sampled {cpu['samples']} frames")
         if audio["blocks"]:
             print(f"{prefix} | audio gaps {audio['gaps']}/{audio['blocks']} | "
                   f"missed notifications {audio['queueFull']}")

@@ -164,16 +164,35 @@ static void check_reflection(void) {
     assert(seven_cube_sample(&c,to,2)==72);
 }
 
+static void check_foliage(void) {
+    const float near_opaque=nextafterf(1.f,0.f);
+    const float cut=seven_alpha_reference(0x206u,1.f);
+    assert(near_opaque>=cut && 254.f/255.f<cut && .999998f<cut);
+    for(unsigned f=0x200; f<=0x207; ++f)
+        for(unsigned byte=0; byte<=255; ++byte) {
+            float ref=byte/255.f;
+            float result=seven_alpha_reference(f,ref);
+            if(f!=0x206u || byte!=255) assert(result==ref);
+            // No source texel with a different 8-bit alpha changes sides.
+            for(unsigned sample=0;sample<=255;++sample)
+                assert((sample/255.f>=ref)==(sample/255.f>=result));
+        }
+}
+
 static void check_shadows(void) {
     const unsigned vs=0xf8e3a0b5, fp=0x043d0501, point=0x01053f00;
-    assert(seven_scenery_mag(RR7_WORLD,vs,fp,point,512,256,10));
-    assert(!seven_scenery_mag(RR7_WORLD,vs,fp,point,16,16,5));
-    assert(!seven_scenery_mag(RR7_WORLD,vs,fp,point,512,256,1));
-    assert(!seven_scenery_mag(RR7_WORLD,vs,fp,0x02063f00,512,256,10));
-    assert(!seven_scenery_mag(RR7_WORLD,vs,0,point,512,256,10));
-    assert(!seven_scenery_mag(RR7_WORLD,0,fp,point,512,256,10));
-    assert(!seven_scenery_mag(RR7_REFLECTION,vs,fp,point,512,256,10));
-    assert(!seven_scenery_mag(RR7_DISPLAY,vs,fp,point,512,256,10));
+    assert(seven_scenery_filter(RR7_WORLD,vs,fp,point,512,256,10));
+    assert(seven_scenery_filter(RR7_WORLD,0xe4b2efe3,0x043d8401,point,512,512,10));
+    assert(seven_scenery_filter(RR7_REFLECTION,0x6384ec2d,0x043d6601,point,256,1024,11));
+    assert(!seven_scenery_filter(RR7_OTHER,0x6384ec2d,0x043d6601,point,256,1024,11));
+    assert(!seven_scenery_filter(RR7_WORLD,0xe4b2efe3,fp,point,512,512,10));
+    assert(!seven_scenery_filter(RR7_WORLD,vs,fp,point,16,16,5));
+    assert(!seven_scenery_filter(RR7_WORLD,vs,fp,point,512,256,1));
+    assert(!seven_scenery_filter(RR7_WORLD,vs,fp,0x02063f00,512,256,10));
+    assert(!seven_scenery_filter(RR7_WORLD,vs,0,point,512,256,10));
+    assert(!seven_scenery_filter(RR7_WORLD,0,fp,point,512,256,10));
+    assert(!seven_scenery_filter(RR7_REFLECTION,vs,fp,point,512,256,10));
+    assert(!seven_scenery_filter(RR7_DISPLAY,vs,fp,point,512,256,10));
     assert(seven_shadow_atlas(0x1a00000,512,128));
     assert(!seven_shadow_atlas(0x1a00000,512,512));
     assert(!seven_shadow_atlas(0x10000,512,128));
@@ -208,6 +227,7 @@ static void check_shadows(void) {
 }
 
 int main(void) {
+    check_foliage();
     check_shadows();
     check_reflection();
     SevenBodies groups={0};

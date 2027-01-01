@@ -5,7 +5,9 @@
 // A mailbox exists only while a finished worker is waiting. Never enqueue
 // behind a running task, since its completion may depend on the new task.
 // Busy workers leave the existing create-detach path completely available.
-enum { SEVEN_IDLE_WORKERS=6 };
+// Retain room for the next burst without setting a concurrency limit.
+// Only parked workers occupy a mailbox and unused stacks expire in 0.5 s.
+enum { SEVEN_IDLE_WORKERS=12 };
 typedef struct {
     pthread_cond_t ready;
     void *job;
@@ -13,6 +15,8 @@ typedef struct {
 } SevenWorker;
 #define SEVEN_EMPTY_WORKER {PTHREAD_COND_INITIALIZER,NULL,0}
 static SevenWorker seven_workers[SEVEN_IDLE_WORKERS]={
+    SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER,
+    SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER,
     SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER,
     SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER, SEVEN_EMPTY_WORKER
 };

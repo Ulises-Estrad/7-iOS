@@ -7,13 +7,14 @@
  */
 #include "ppu_recomp.h"
 #include "ffmpeg9_runtime.h"
+#include "AtracSource.h"
+#include <array>
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <vector>
 extern "C" { extern uint8_t* vm_base; void ps3_hle_register_ctx(uint32_t,const char*,void(*)(ppu_context*)); }
 namespace {
 constexpr uint32_t fail=0x80610301,over=0x80610311,format=0x80610312,small=0x80610313,rate_error=0x80610314,data_error=0x80610315;
@@ -66,9 +67,9 @@ uint32_t parse(const uint8_t* p,uint32_t read,Track& t) {
 struct State {
  Track t;uint32_t handle{},buffer{},capacity{},read_pos{},write_pos{},queued{},writable{},second_ea{},second_size{},second_off{},internal{};
  uint64_t pos{};int32_t loops=0;int64_t next_frame=0,pcm_frame=-1;bool full=false,needs_second=false,fault=false;
- std::mutex mutex;std::vector<uint8_t> bytes;uint32_t valid_prefix{};
+ std::mutex mutex;AtracSource bytes;uint32_t valid_prefix{};
  AVCodecContext* codec=nullptr;AVPacket* packet=nullptr;AVFrame* frame=nullptr;
- std::vector<float> pcm;
+ std::array<float, 6 * frame_samples> pcm{};
  ~State(){auto& f=rr7_ffmpeg::api();if(codec)f.avcodec_free_context(&codec);if(packet)f.av_packet_free(&packet);if(frame)f.av_frame_free(&frame);}
  bool looping()const{return t.has_loop&&loops!=0;}
  uint64_t limit()const{return looping()?t.loop_end:t.end;}
@@ -87,11 +88,11 @@ struct State {
   const uint32_t before=read_pos-queued,until=std::min<uint64_t>(frame_off(frame_end),read_pos);
   if(until>before)queued-=until-before;
  }
- bool frame_available(uint32_t at){
-  if(uint64_t(at)+t.block<=valid_prefix)return true;
-  if(second_ea&&at>=second_off&&uint64_t(at-second_off)+t.block<=second_size){
-   std::memcpy(bytes.data()+at,vm_base+second_ea+(at-second_off),t.block);return true;
-  }return false;
+ bool copy_frame(uint32_t at, uint8_t* packet_data) {
+  if(uint64_t(at)+t.block<=valid_prefix)return bytes.copy(at,packet_data,t.block);
+  if(!second_ea || at<second_off || uint64_t(at-second_off)+t.block>second_size)return false;
+  std::memcpy(packet_data,vm_base+second_ea+(at-second_off),t.block);
+  return true;
  }
  int reset_codec(){
   auto& f=rr7_ffmpeg::api();if(codec)f.avcodec_free_context(&codec);
@@ -111,21 +112,23 @@ struct State {
    next_frame=k>2?int64_t(k)-2:0;pcm_frame=-1;
   }
   while(next_frame<=int64_t(k)){
-   const uint32_t at=frame_off(uint64_t(next_frame));if(!frame_available(at))return no_data;
+   const uint32_t at=frame_off(uint64_t(next_frame));
    f.av_packet_unref(packet);int rc=f.av_new_packet(packet,int(t.block));if(rc<0){internal=uint32_t(rc);return fail;}
-   std::memcpy(packet->data,bytes.data()+at,t.block);rc=f.avcodec_send_packet(codec,packet);
+   if(!copy_frame(at,packet->data))return no_data;
+   rc=f.avcodec_send_packet(codec,packet);
    if(rc>=0){f.av_frame_unref(frame);rc=f.avcodec_receive_frame(codec,frame);}
    if(rc<0||frame->nb_samples!=int(frame_samples)||frame->format!=AV_SAMPLE_FMT_FLTP||frame->ch_layout.nb_channels!=int(t.channels)){
     internal=uint32_t(rc<0?rc:AVERROR_INVALIDDATA);fault=true;rr7_ffmpeg::log_error("cellAtrac native frame",int32_t(internal));return data_error;
    }
    for(unsigned c=0;c<t.channels;++c)std::memcpy(pcm.data()+c*frame_samples,frame->extended_data[c],frame_samples*sizeof(float));
    ++next_frame;retire(uint64_t(next_frame));
+   if(!t.has_loop)bytes.retire(frame_off(uint64_t(next_frame)));
   }pcm_frame=int64_t(k);return 0;
  }
 };
 std::mutex registry_mutex;std::map<uint32_t,std::shared_ptr<State>> states;
 std::shared_ptr<State> state(uint32_t ea){std::lock_guard<std::mutex> l(registry_mutex);auto i=states.find(ea);return i==states.end()?nullptr:i->second;}
-void set_data(ppu_context* c){
+void set_data(ppu_context* c) try {
  const uint32_t h=arg(c,3),b=arg(c,4),read=arg(c,5),cap=arg(c,6),out=arg(c,7);
  if(!range(h,512)||!range(b,cap)||!range(out,4)||!cap){result(c,fail);return;}if(read>cap){result(c,over);return;}
  if(auto old=state(h)){std::lock_guard<std::mutex> l(old->mutex);if(old->codec){result(c,created);return;}}
@@ -136,10 +139,13 @@ void set_data(ppu_context* c){
  // Secondary tail begins after the codec frame containing inclusive loopEnd,
  // matching PPSSPP ComputeLoopEndFileOffset; that frame remains in primary.
  s->second_off=t.data_off+(uint32_t((t.loop_end-1)/frame_samples)+1)*t.block;
- s->bytes.resize(t.file_size);s->pcm.resize(t.channels*frame_samples);std::memcpy(s->bytes.data(),vm_base+b,s->read_pos);
+ if(!s->bytes.stream(t.file_size)||!s->bytes.append(vm_base+b,s->read_pos)){result(c,fail);return;}
  {std::lock_guard<std::mutex> l(registry_mutex);states[h]=s;}vm_write32(out,work_bytes);
  std::fprintf(stderr,"[RR7-atrac] SetData handle=%08x ch=%u rate=%u frame=%u read=%u capacity=%u file=%u skip=%llu samples=%llu loop=%llu..%llu second=%u\n",h,t.channels,t.rate,t.block,read,cap,t.file_size,(unsigned long long)t.first,(unsigned long long)(t.end-t.first),(unsigned long long)t.loop_start,(unsigned long long)t.loop_end,s->needs_second);
  result(c,0);
+} catch (const std::bad_alloc&) {
+ // Never unwind a failed allocation across a guest call boundary.
+ result(c,fail);
 }
 void create_decoder(ppu_context* c){auto s=state(arg(c,3));if(!s){result(c,unset);return;}std::lock_guard<std::mutex> l(s->mutex);
  if(s->codec){result(c,created);return;}if(!range(arg(c,4),work_bytes)||arg(c,4)%128){result(c,fail);return;}
@@ -176,7 +182,8 @@ void stream_info(ppu_context* c){auto s=state(arg(c,3));if(!s){result(c,unset);r
 }
 void add_data(ppu_context* c){auto s=state(arg(c,3));if(!s){result(c,unset);return;}std::lock_guard<std::mutex> l(s->mutex);const uint32_t n=arg(c,4);s->update_writable();
  if(s->full){result(c,onmem);return;}if(n>s->writable){result(c,too_big);return;}
- std::memcpy(s->bytes.data()+s->read_pos,vm_base+s->buffer+s->write_pos,n);s->read_pos+=n;s->valid_prefix=s->read_pos;s->queued+=n;s->write_pos=(s->write_pos+n)%s->capacity;
+ if(!s->bytes.append(vm_base+s->buffer+s->write_pos,n)){result(c,fail);return;}
+ s->read_pos+=n;s->valid_prefix=s->read_pos;s->queued+=n;s->write_pos=(s->write_pos+n)%s->capacity;
  if(s->capacity>=s->t.file_size&&s->read_pos==s->t.file_size)s->full=true;s->writable=0;result(c,0);
 }
 void second_needed(ppu_context* c){auto s=state(arg(c,3));if(!s){result(c,unset);return;}std::lock_guard<std::mutex> l(s->mutex);result(c,s->needs_second?1:0);}
