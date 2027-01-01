@@ -150,7 +150,7 @@ if 'ksvList' not in (video/'cellVideoOut.h').read_text():
                     str(Path(__file__).resolve().parents[1]/'windows/runtime.patch')],
                    cwd='sdk', check=True)
 
-for header in ['SevenFifo.h', 'SevenFlip.h', 'SevenPacing.h', 'SevenFrameProbe.h']:
+for header in ['SevenFifo.h', 'SevenClock.h', 'SevenFlip.h', 'SevenPacket.h', 'SevenPacing.h', 'SevenFrameProbe.h']:
     (video/header).write_bytes((Path(__file__).parent/header).read_bytes())
 gcm = video/'cellGcmSys.c'
 # Keep renderer edits reviewable as a diff against the exact SDK revision.
@@ -161,9 +161,11 @@ def sdk_patch(name):
 
 if '#include "SevenFlip.h"' not in gcm.read_text():
     sdk_patch('flip.patch')
+if '#include "SevenPacket.h"' not in gcm.read_text():
+    sdk_patch('stream.patch')
 
 ios=Path(__file__).resolve().parent
-for source in (ios/'SevenScanout.h',ios/'DisplayShader.inc',ios.parent/'shared/HudLayout.h',ios.parent/'shared/Display.h'):
+for source in (ios/'SevenScanout.h',ios/'SevenMesh.h',ios/'SevenConstants.h',ios/'DisplayShader.inc',ios.parent/'shared/HudLayout.h',ios.parent/'shared/Display.h'):
     (video/source.name).write_bytes(source.read_bytes())
 if '#include "SevenScanout.h"' not in (video/'rsx_draw_engine.c').read_text():
     sdk_patch('metal.patch')
@@ -255,6 +257,10 @@ static void* spu_async_thread(void* p) {
         SevenLog("SPU worker creation failed rc=%d",prc);
         return 0;
     }""")
+
+# Reuse available threads only for short, independent SPURS jobs.
+import jobs
+jobs.prepare(worker.parent)
 
 # Match the name shown by the menu, user-info API, results and saved recordings.
 for name in ('User','ps3recomp_user'):

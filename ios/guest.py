@@ -1,5 +1,6 @@
 from pathlib import Path
 import mixer
+import envelope
 import tarfile
 import hashlib
 import subprocess
@@ -19,6 +20,8 @@ for p in Path('spu').glob('*/spu_recomp.*'):
         header='#include "spu_helpers.h"'
         assert source.count(header)==1,p
         source=source.replace(header,header+'\n#include "SevenSPU.h"')
+        if p.parent.name==envelope.IMAGE:
+            source=envelope.prepare(source)
         if p.parent.name==mixer.IMAGE:
             import test_mixer
             test_mixer.generate(source)
@@ -104,18 +107,21 @@ s = replace_once(s, '    CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL,
 # The FIFO decoder can discover a flip after the first pending check.
 # Retire its bit now, as in the Windows clock, to avoid a second present.
 s = replace_once(s, 'if (fc != last_flip) {', 'if (fc != last_flip) {\n                cellGcm_take_flip_pending();')
-s = replace_once(s, '        Sleep(4);', '        SevenWaitPut();')
+s = replace_once(s, '        Sleep(4);\n        ULONGLONG now = GetTickCount64();',
+                 '        uint64_t now = SevenWaitPut(next_tick);')
 s = replace_once(s, 'ULONGLONG next_tick = GetTickCount64();',
-                 'ULONGLONG next_tick = GetTickCount64(); unsigned phase=0;')
-s = replace_once(s, 'next_tick += 16;', 'next_tick += (++phase%3) ? 17 : 16;')
-s = replace_once(s, 'fired < 240','fired < 3')
-s = replace_once(s, 'fired >= 240) next_tick = now;', 'fired >= 3) next_tick = now+17;')
+                 'uint64_t next_tick = seven_now_ns(); unsigned phase=0;')
+s = replace_once(s, 'next_tick += 16;', 'next_tick = seven_next_tick(next_tick,&phase);')
+s = replace_once(s, '(long long)(now - next_tick) >= 0 && fired < 240', 'now >= next_tick && fired < 3')
+s = replace_once(s, 'fired >= 240) next_tick = now;',
+                 'fired >= 3 && next_tick <= now) next_tick = seven_next_tick(now,&phase);')
 Path('boot.cpp').write_text("""#include <sys/mman.h>
 #include <atomic>
 extern "C" void SevenLog(const char *, ...);
 extern "C" int SevenInitMetal(void);
 extern "C" void SevenTick(void);
-extern "C" void SevenWaitPut(void);
+#include "SevenClock.h"
+extern "C" uint64_t SevenWaitPut(uint64_t);
 extern "C" void ppu_gcm_pump(void);
 extern "C" void cellGame_init_from_paramsfo(const char *);
 """ + s)
@@ -196,6 +202,7 @@ unit.write_bytes(b"""#include "SevenReady.h"
 #include <thread>
 extern "C" void SevenScene(unsigned);
 extern "C" void SevenBeginPut(void);
+extern "C" unsigned SevenDiscSession(void);
 extern "C" int SevenEndPut(unsigned);
 extern "C" void SevenLog(const char *, ...);
 """ + raw[:begin] + b"""{
@@ -207,7 +214,34 @@ extern "C" void SevenLog(const char *, ...);
         int consumed = SevenEndPut(put);
         static thread_local unsigned frames, timeouts, count;
         static thread_local double sum, maximum;
-        const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-submitted).count();
+        const auto released=std::chrono::steady_clock::now();
+        using SevenMs=std::chrono::duration<double,std::milli>;
+        const double ms=SevenMs(released-submitted).count();
+        // Split actual bank retire latency from everything the guest did
+        // since release of its previous bank, including its own waits.
+        static thread_local std::chrono::steady_clock::time_point previous;
+        static thread_local unsigned visit, n, slow;
+        static thread_local double guest, wait, highGuest, highWait;
+        const unsigned session=SevenDiscSession();
+        if (visit!=session) {
+            visit=session;
+            n=slow=0;
+            guest=wait=highGuest=highWait=0;
+        } else if (session) {
+            const double work=SevenMs(submitted-previous).count();
+            guest+=work;
+            wait+=ms;
+            if (work>highGuest) highGuest=work;
+            if (ms>highWait) highWait=ms;
+            slow+=work+ms>1000./60.;
+            if (++n==120) {
+                SevenLog("bank stream=%u visit=%u n=%u guest=%.2f wait=%.2f maxGuest=%.2f maxWait=%.2f overCPU=%u",
+                         session&255u,session>>8,n,guest/n,wait/n,highGuest,highWait,slow);
+                n=slow=0;
+                guest=wait=highGuest=highWait=0;
+            }
+        }
+        previous=released;
         sum+=ms;
         if (ms>maximum) maximum=ms;
         ++count;
@@ -285,7 +319,13 @@ hook(3, 'extern "C" unsigned SevenOptionSound(unsigned);', [
 # 391B18 receives the audio event and copies the ready 7.1 block.
 path=Path('ppu/ppu_recomp.cpp_008.cpp')
 s=path.read_bytes().decode('latin1')
-s=replace_once(s,'#include "ppu_recomp.h"', '#include "ppu_recomp.h"\nextern "C" int SevenWriteAudio(uint64_t,uint64_t,uint64_t);')
+s=replace_once(s,'#include "ppu_recomp.h"', '#include "ppu_recomp.h"\nextern "C" int SevenWriteAudio(uint64_t,uint64_t,uint64_t);\nextern "C" void SevenAudioStage(unsigned);')
+# Monotonic phase boundaries, once per real game audio job. Neither
+# queue, worker signaling, nor the guest's own timer is replaced.
+for phase, token in enumerate(('ctx->lr = 0x00391B60;', 'ctx->lr = 0x00391B70; func_003903B8(ctx); DRAIN_TRAMPOLINE(ctx);',
+                               'goto loc_00391B98;', 'ctx->lr = 0x00391C08; func_0038FF14(ctx); DRAIN_TRAMPOLINE(ctx);')):
+    marker=f'SevenAudioStage({phase});'
+    s=replace_once(s,token,marker+'\n        '+token if phase==0 else token+'\n        '+marker)
 s=replace_once(s,'ctx->lr = 0x00391BFC; func_004023F8(ctx); DRAIN_TRAMPOLINE(ctx);',
     "ctx->lr = 0x00391BFC;\n        if (!SevenWriteAudio(ctx->gpr[3],ctx->gpr[4],ctx->gpr[5])) { func_004023F8(ctx); DRAIN_TRAMPOLINE(ctx); }")
 path.write_bytes(s.encode('latin1'))

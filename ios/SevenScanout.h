@@ -201,6 +201,46 @@ static inline void seven_world_projection(float xf[8], RR7Display d, unsigned w,
     else xf[1]/=ratio;
 }
 
+// Point sampling the track material up close turns individual leaf texels
+// into large squares. Only change magnification for mipmapped scenery.
+// Preserve the guest minification, LOD, alpha and depth choices.
+static inline int seven_scenery_mag(unsigned pass,unsigned vs,unsigned fp,
+                                    unsigned filter,unsigned w,unsigned h,unsigned mips) {
+    return pass==RR7_WORLD && vs==0xf8e3a0b5u && fp==0x043d0501u &&
+           (filter&0x07070000u)==0x01050000u && w>=128 && h>=128 && mips>1;
+}
+
+// The projected shadow is a square in a four-column atlas. The guest
+// computes its UVs from the original clip position, before the Metal
+// viewport epilogue. Use the same aspect in the writer and each receiver.
+// Keep the wide view's outermost linear sample inside its own 128px tile.
+static inline int seven_shadow_atlas(unsigned offset,unsigned w,unsigned h) {
+    return offset==0x01a00000u && w==512 && h==128;
+}
+static inline int seven_shadow_projection(float *x,float *y,RR7Display d) {
+    if (!d.width || !d.height || d.width*9u==d.height*16u) return 0;
+    float xf[8]={1,1};
+    seven_world_projection(xf,d,16,9);
+    *x*=xf[0]*(127.f/128.f);
+    *y*=xf[1]*(127.f/128.f);
+    return 1;
+}
+static inline int seven_shadow_unit(unsigned vs) {
+    return vs==0xcfb74e9du ? 2 : vs==0x125f0d68u ? 1 : 0;
+}
+static inline int seven_shadow_lookup(float *constants,unsigned n,unsigned vs,RR7Display d) {
+    if (!seven_shadow_unit(vs)) return 0;
+    for (unsigned k=0;k<n;k++) {
+        float *c=constants+4*k;
+        // x and y multiply pre-viewport X/W and Y/W. z and w are
+        // the tile center and must stay fixed when widening the lens.
+        if (c[0]==.125f && c[1]==-.5f && c[3]==.5f &&
+            (c[2]==.125f || c[2]==.375f || c[2]==.625f || c[2]==.875f))
+            return seven_shadow_projection(c,c+1,d);
+    }
+    return 0;
+}
+
 static inline void seven_snap_edges(RR7Viewport *vp, RR7Rect canvas,unsigned w,unsigned h) {
     if (vp->TopLeftX==2.f*canvas.x && canvas.x && vp->Width==canvas.w)
         vp->TopLeftX=(float)(w-canvas.w);

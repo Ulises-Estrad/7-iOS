@@ -1,6 +1,6 @@
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
-@@ -152,6 +152,45 @@
+@@ -152,6 +152,59 @@
  static int           s_mix_thread_live = 0;
  #endif
  static mutex_t       s_audio_mutex;
@@ -11,6 +11,16 @@
 +static SevenMixMeter seven_meter;
 +static SevenContinuity seven_history[CELL_AUDIO_PORT_MAX];
 +static unsigned seven_queue_missed;
++static uint64_t seven_audio_time(void);
++static _Thread_local uint64_t seven_stage[4];
++static _Thread_local uint64_t seven_completed[4];
++static SevenJobMeter seven_audio_jobs;
++// Audio callback and guest receiver already share s_audio_mutex on copy.
++// Publish the last completed timing window under that existing lock.
++void SevenAudioStage(unsigned phase) {
++    if (phase<4) seven_stage[phase]=seven_audio_time();
++    if (phase==3) memcpy(seven_completed,seven_stage,sizeof seven_stage);
++}
 +
 +// Called at the title's actual 8192-byte copy. Both read/clear and the
 +// complete producer write are covered by the same port lifetime lock.
@@ -35,6 +45,10 @@
 +        if (!port->in_use || !port->running || !port->buffer || port->param.nChannel!=8 ||
 +            !seven_reserve(&seven_ports[i],port->read_index,(unsigned)port->param.nBlock,
 +                           (unsigned)port->port_addr,target,bytes,&offset)) continue;
++        if (seven_completed[3]) {
++            seven_job_sample(&seven_audio_jobs,seven_completed);
++            seven_completed[3]=0;
++        }
 +        memmove((uint8_t*)port->buffer+offset,vm_base+source,SevenBytes);
 +        handled=1;
 +        break;
@@ -46,7 +60,7 @@
  
  /* Output mix buffer (stereo, one block worth) */
  static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
-@@ -183,11 +222,19 @@
+@@ -183,11 +236,19 @@
  
      s_sdl_audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
      if (s_sdl_audio_dev == 0) {
@@ -67,7 +81,7 @@
      return 0;
  }
  
-@@ -202,8 +249,15 @@
+@@ -202,8 +263,15 @@
  static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
  {
      if (s_sdl_audio_dev) {
@@ -85,7 +99,7 @@
      }
  }
  
-@@ -212,7 +266,7 @@
+@@ -212,7 +280,7 @@
  {
      if (!s_sdl_audio_dev) return -1;
      return SDL_GetQueuedAudioSize(s_sdl_audio_dev) / (2 * sizeof(float)) <
@@ -94,7 +108,7 @@
  }
  
  static void audio_backend_wait(void) { SDL_Delay(1); }
-@@ -467,31 +521,25 @@
+@@ -467,31 +535,27 @@
                          p, (unsigned long long)port->read_index, block_idx, map);
              } } }
  
@@ -137,13 +151,15 @@
 -
 -            s_mix_buffer[s * 2 + 0] += left;
 -            s_mix_buffer[s * 2 + 1] += right;
++            seven_dry_level(cursor,port_pcm,ready);
 +            seven_continue(history,port_pcm,ready);
++            seven_dry_output(cursor,port_pcm);
          }
 +        for (unsigned i=0;i<SevenFrames*2;i++) s_mix_buffer[i]+=port_pcm[i];
  
          /* Firmware clears a ring-buffer block after consuming it. Besides
           * preventing stale PCM from replaying when a producer stalls, the
-@@ -508,11 +556,9 @@
+@@ -508,11 +572,9 @@
  
      mutex_unlock(&s_audio_mutex);
  
@@ -158,7 +174,7 @@
  }
  
  /* ---------------------------------------------------------------------------
-@@ -528,9 +574,8 @@
+@@ -528,9 +590,8 @@
      for (int i = 0; i < CELL_AUDIO_MAX_NOTIFY_EVENT_QUEUES; i++) {
          if (!s_notify_queues[i].in_use) continue;
          uint32_t qid = sys_event_find_queue_by_key(s_notify_queues[i].key);
@@ -170,7 +186,7 @@
      }
  }
 
-@@ -603,21 +648,50 @@
+@@ -603,21 +664,59 @@
      return 0;
  }
  #else
@@ -220,17 +236,26 @@
 +        if (seven_meter.blocks==375 || !(seven_meter.blocks%1875)) {
 +            mutex_lock(&s_audio_mutex);
 +            const SevenAudioCursor r=seven_ports[0];
++            const SevenJobMeter jobs=seven_audio_jobs;
++            seven_audio_jobs=(SevenJobMeter){0};
++            seven_ports[0].rawStep=seven_ports[0].outputStep=seven_ports[0].effectPeak=0;
++            seven_ports[0].edges=seven_ports[0].joins=seven_ports[0].burst=seven_ports[0].maxRun=0;
 +            mutex_unlock(&s_audio_mutex);
 +            SevenLog("audio blocks=%u copies=%llu moved=%llu full=%llu gaps=%llu empty=%u stalled=%u late=%u invalid=%u reduced=%u peak=%.3f out=%.3f bridged=%llu queueFull=%u",
 +                seven_meter.blocks,(unsigned long long)r.copies,(unsigned long long)r.moved,
 +                (unsigned long long)r.full,(unsigned long long)r.empty,empty,stalled,late,
 +                seven_meter.invalid,seven_meter.over,seven_meter.peak,seven_meter.outputPeak,
 +                (unsigned long long)r.bridged,seven_queue_missed);
++            const double us=jobs.jobs ? .001/jobs.jobs : 0;
++            SevenLog("effects jobs=%llu prepareUs=%.1f mixUs=%.1f submitUs=%.1f worstUs=%.1f worstMixUs=%.1f over=%llu bursts=%u longest=%u peak=%.3f rawStep=%.3f outStep=%.3f edges=%u joins=%u",
++                (unsigned long long)jobs.jobs,jobs.prepare*us,jobs.mix*us,jobs.submit*us,
++                jobs.maximum*.001,jobs.worstMix*.001,(unsigned long long)jobs.over,
++                r.burst,r.maxRun,r.effectPeak,r.rawStep,r.outputStep,r.edges,r.joins);
 +            seven_meter.peak=seven_meter.outputPeak=0;
          }
      }
  
-@@ -692,6 +766,10 @@
+@@ -692,6 +791,11 @@
      memset(s_ports, 0, sizeof(s_ports));
      memset(s_notify_queues, 0, sizeof(s_notify_queues));
      mutex_init(&s_audio_mutex);
@@ -238,10 +263,11 @@
 +    memset(seven_ports,0,sizeof seven_ports);
 +    memset(seven_history,0,sizeof seven_history);
 +    seven_queue_missed=0;
++    seven_audio_jobs=(SevenJobMeter){0};
  
      if (audio_backend_init() < 0) {
          printf("[cellAudio] WARNING: Audio backend init failed, continuing silently\n");
-@@ -785,6 +863,7 @@
+@@ -785,6 +889,7 @@
      port->param.nChannel = nch;
      port->param.nBlock   = nblk;
      port->read_index  = 0;
@@ -249,7 +275,7 @@
      port->write_index = 0;
  
      /* Allocate the audio buffer in GUEST memory so portAddr/readIndexAddr are
-@@ -862,6 +941,8 @@
+@@ -862,6 +967,8 @@
          return CELL_AUDIO_ERROR_PORT_ALREADY_RUN;
  
      mutex_lock(&s_audio_mutex);

@@ -164,7 +164,51 @@ static void check_reflection(void) {
     assert(seven_cube_sample(&c,to,2)==72);
 }
 
+static void check_shadows(void) {
+    const unsigned vs=0xf8e3a0b5, fp=0x043d0501, point=0x01053f00;
+    assert(seven_scenery_mag(RR7_WORLD,vs,fp,point,512,256,10));
+    assert(!seven_scenery_mag(RR7_WORLD,vs,fp,point,16,16,5));
+    assert(!seven_scenery_mag(RR7_WORLD,vs,fp,point,512,256,1));
+    assert(!seven_scenery_mag(RR7_WORLD,vs,fp,0x02063f00,512,256,10));
+    assert(!seven_scenery_mag(RR7_WORLD,vs,0,point,512,256,10));
+    assert(!seven_scenery_mag(RR7_WORLD,0,fp,point,512,256,10));
+    assert(!seven_scenery_mag(RR7_REFLECTION,vs,fp,point,512,256,10));
+    assert(!seven_scenery_mag(RR7_DISPLAY,vs,fp,point,512,256,10));
+    assert(seven_shadow_atlas(0x1a00000,512,128));
+    assert(!seven_shadow_atlas(0x1a00000,512,512));
+    assert(!seven_shadow_atlas(0x10000,512,128));
+    assert(seven_shadow_unit(0xcfb74e9d)==2 && seven_shadow_unit(0x125f0d68)==1);
+    RR7Display phone={2796,1290,100,0,1,0};
+    float c[]={.125f,-.5f,.125f,.5f};
+    assert(!seven_shadow_lookup(c,1,0,phone));
+    assert(!seven_shadow_lookup(c,1,0xcfb74e9d,(RR7Display){1920,1080,100,0,1,0}));
+    assert(c[0]==.125f && c[1]==-.5f);
+    // The prior mapping left the active tile at x=815 in a 896px preview.
+    float r=1290.f*16.f/(2796.f*9.f);
+    assert((2.f*814.f/896.f-1.f)/r<1.f && (2.f*816.f/896.f-1.f)/r>1.f);
+    RR7Display outputs[]={phone,{2796,1290,50,0,1,0},{2048,1536,75,0,1,0}};
+    for (unsigned i=0;i<3;i++) for (unsigned tile=0;tile<4;tile++) {
+        RR7Display d=outputs[i];
+        float world[8]={1.f,1.f}, x=1.f,y=1.f;
+        seven_world_projection(world,d,1920,1080);
+        assert(seven_shadow_projection(&x,&y,d));
+        float center=tile*.25f+.125f;
+        float uv[]={1,1,1,1,.125f,-.5f,center,.5f,1,1,1,1};
+        assert(seven_shadow_lookup(uv,3,0x125f0d68,d));
+        assert(uv[0]==1 && uv[8]==1 && uv[6]==center && uv[7]==.5f);
+        for (int j=-512;j<=512;j++) {
+            float clipX=(j/512.f)/world[0],clipY=(j/512.f)/world[1];
+            float u=512.f*(uv[6]+uv[4]*clipX)-tile*128.f;
+            float v=128.f*(uv[7]+uv[5]*clipY);
+            assert(u>=.499f && u<=127.501f && v>=.499f && v<=127.501f);
+            assert(fabsf(u-(64.f+64.f*x*clipX))<.001f);
+            assert(fabsf(v-(64.f-64.f*y*clipY))<.001f);
+        }
+    }
+}
+
 int main(void) {
+    check_shadows();
     check_reflection();
     SevenBodies groups={0};
     float constants[8][4]={{0}};

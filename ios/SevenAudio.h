@@ -6,9 +6,28 @@
 // The game publishes one 256-frame, 8-channel, big endian block after each
 // mixer event. Index arithmetic is in blocks until the final guest address.
 enum { SevenFrames=256, SevenChannels=8, SevenBytes=SevenFrames*SevenChannels*4 };
+// Aggregate timings only. Keeping these separate from the queue and the
+// downmix makes it possible to identify which stage missed its deadline.
+typedef struct {
+    uint64_t jobs, prepare, mix, submit, maximum, over, worstMix;
+} SevenJobMeter;
+static inline void seven_job_sample(SevenJobMeter *m,const uint64_t stamp[4]) {
+    if (stamp[0]>stamp[1] || stamp[1]>stamp[2] || stamp[2]>stamp[3]) return;
+    uint64_t duration=stamp[3]-stamp[0], mix=stamp[2]-stamp[1];
+    ++m->jobs;
+    m->prepare+=stamp[1]-stamp[0];
+    m->mix+=mix;
+    m->submit+=stamp[3]-stamp[2];
+    if (duration>m->maximum) m->maximum=duration;
+    if (mix>m->worstMix) m->worstMix=mix;
+    if (duration>5333333u) ++m->over;
+}
+
 typedef struct {
     uint64_t first, next, copies, moved, full, empty, bridged;
-    unsigned started;
+    unsigned started, run, maxRun, burst, edges, joins;
+    float rawStep, outputStep, lastRaw[2], lastOut[2], effectPeak;
+    unsigned haveRaw, haveOut;
 } SevenAudioCursor;
 
 static inline int seven_reserve(SevenAudioCursor *r,uint64_t read,unsigned blocks,
@@ -33,11 +52,39 @@ static inline int seven_reserve(SevenAudioCursor *r,uint64_t read,unsigned block
     return 1;
 }
 
+// Measure dry game effects separately from the downstream disc reader.
+static inline void seven_dry_level(SevenAudioCursor *r,const float *pcm,int ready) {
+    if (!ready) {
+        if (!r->run) ++r->burst;
+        if (++r->run>r->maxRun) r->maxRun=r->run;
+        return;
+    }
+    r->run=0;
+    if (r->haveRaw) {
+        float step=fmaxf(fabsf(pcm[0]-r->lastRaw[0]),fabsf(pcm[1]-r->lastRaw[1]));
+        if (step>r->rawStep) r->rawStep=step;
+        if (step>.20f) ++r->edges;
+    }
+    for (unsigned i=0;i<SevenFrames*2;i++)
+        if (fabsf(pcm[i])>r->effectPeak) r->effectPeak=fabsf(pcm[i]);
+    memcpy(r->lastRaw,pcm+2*(SevenFrames-1),sizeof r->lastRaw);
+    r->haveRaw=1;
+}
+static inline void seven_dry_output(SevenAudioCursor *r,const float *pcm) {
+    if (r->haveOut) {
+        float step=fmaxf(fabsf(pcm[0]-r->lastOut[0]),fabsf(pcm[1]-r->lastOut[1]));
+        if (step>r->outputStep) r->outputStep=step;
+        if (step>.20f) ++r->joins;
+    }
+    memcpy(r->lastOut,pcm+2*(SevenFrames-1),sizeof r->lastOut);
+    r->haveOut=1;
+}
+
 // Only the game's port can run dry while the separate music reader
 // continues. Bridge a short hole with a phase-matched period from the last
 // 21 ms of real stereo output. Both ears use the same lag. The read cursor
 // and guest event clock advance normally, even on a missing period.
-enum { SevenHistory=1024, SevenJoin=64, SevenFade=4*SevenFrames };
+enum { SevenHistory=1024, SevenJoin=128, SevenFade=4*SevenFrames };
 typedef struct {
     float pcm[SevenHistory][2];
     unsigned end, have, lag, loss;
@@ -69,11 +116,15 @@ static inline float seven_predict(const SevenContinuity *s,unsigned t,unsigned c
     float v=s->pcm[at][c];
     // Crossfade the loop seam for nonperiodic sounds.
     unsigned left=s->lag-pos;
-    if (left<=32) {
+    if (left<=32 && s->lag+32<=s->have) {
         float w=(left-1)/32.f;
         v=w*v+(1.f-w)*s->pcm[(at-s->lag)&(SevenHistory-1)][c];
     }
-    return v*((SevenFade-t)/(float)SevenFade);
+    // A single lost period should not introduce a 25% volume dip.
+    // Sustain for one block, then retire a stalled voice by 21 ms.
+    if (t<SevenFrames) return v;
+    float u=(SevenFade-t)/(float)(SevenFade-SevenFrames);
+    return v*u*u*(3.f-2.f*u);
 }
 
 static inline void seven_continue(SevenContinuity *s,float *stereo,int ready) {
@@ -84,6 +135,7 @@ static inline void seven_continue(SevenContinuity *s,float *stereo,int ready) {
         float overlap[SevenJoin][2];
         if (s->loss) for (unsigned i=0;i<SevenJoin;i++) {
             float w=(i+1.f)/SevenJoin;
+            w=w*w*(3.f-2.f*w);
             for (unsigned c=0;c<2;c++)
                 overlap[i][c]=w*stereo[2*i+c]+(1.f-w)*seven_predict(s,s->loss+i,c);
         }
@@ -105,8 +157,20 @@ static inline void seven_continue(SevenContinuity *s,float *stereo,int ready) {
         // A click at the first missing sample is much more noticeable
         // than a short transition onto the matched cycle.
         float w=t<16 ? t/16.f : 1.f;
-        for (unsigned c=0;c<2;c++)
-            stereo[2*i+c]=w*seven_predict(s,t,c)+(1.f-w)*s->pcm[(s->end-1)&(SevenHistory-1)][c];
+        w=w*w*(3.f-2.f*w);
+        for (unsigned c=0;c<2;c++) {
+            if (t>=16) { stereo[2*i+c]=seven_predict(s,t,c); continue; }
+            float last=s->pcm[(s->end-1)&(SevenHistory-1)][c];
+            float previous=s->pcm[(s->end-2)&(SevenHistory-1)][c];
+            float slope=fmaxf(-.03f,fminf(.03f,last-previous));
+            float start=last+slope*(t+1.f);
+            float sample=seven_predict(s,t,c);
+            // Preserve the local slope on a tonal seam. Bound extrapolation
+            // by the two endpoints so a transient cannot overshoot.
+            float limit=fmaxf(fabsf(last),fabsf(sample));
+            start=fmaxf(-limit,fminf(limit,start));
+            stereo[2*i+c]=w*sample+(1.f-w)*start;
+        }
     }
     s->loss+=SevenFrames;
 }

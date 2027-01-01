@@ -8,7 +8,7 @@ import unittest
 import zipfile
 
 from phone_saves import ROOT, save_copy
-from report import av_runs, displayed, print_courses
+from report import av_runs, diagnostic_windows, displayed, print_courses
 
 
 class Slots:
@@ -108,6 +108,27 @@ class Timing(unittest.TestCase):
         self.assertIn("Mist Falls | 1 | partial", output.getvalue())
         self.assertIn("17/33/250+", output.getvalue())
         self.assertIn("live reflection draws 21/21", output.getvalue())
+
+    def test_visit_diagnostics(self):
+        log = """  0.000  audio blocks=10 gaps=2 queueFull=1
+ 10.400  audio blocks=375 gaps=10 queueFull=9
+ 10.400  effects jobs=365 mixUs=9000 over=200 worstUs=14000 longest=2
+ 10.500  ticks=6 thermal=1
+ 15.500  bank stream=6 visit=8 n=120 guest=5.00 wait=6.00 overCPU=6
+ 16.000  submit phase=3 course=5 visit=7 n=120 sync=1 encode=2 drawable=3 final=1 queue=0 gpu=8 overGPU=2
+ 17.000  submit phase=9 course=5 visit=8 n=120 sync=1 encode=2 drawable=3 final=1 queue=0 gpu=10 overGPU=3
+ 18.000  submit phase=0 course=5 visit=8 n=120 sync=1 encode=2 drawable=3 final=1 queue=0 gpu=90 overGPU=120
+ 20.400  audio blocks=2250 gaps=12 queueFull=11
+ 20.401  effects jobs=1873 mixUs=1200 over=9 worstUs=8100 longest=1
+ 20.500  ticks=7 thermal=2
+ 70.004  AV timing course=5 visit=8 complete=1 intervals=3477 elapsedMs=60000.0
+ 70.400  audio blocks=4125 gaps=92 queueFull=91"""
+        name, visit, cpu, gpu, audio, effects, states = next(diagnostic_windows(log))
+        self.assertEqual((name, visit), ("Seaside Route 765", 8))
+        self.assertEqual((cpu["frames"], cpu["guest"], gpu["gpu"], gpu["over"]), (120,600,1200,3))
+        self.assertEqual((audio["gaps"], audio["blocks"], audio["queueFull"]), (2,1875,2))
+        self.assertEqual((effects["jobs"], effects["slow"], effects["longest"]), (1873,9,1))
+        self.assertEqual(states, [1,2])
 
     def test_phases(self):
         row = ("screen phase={} intervals={} elapsedMs={} p95=17 p99=33 worst=50.01 "

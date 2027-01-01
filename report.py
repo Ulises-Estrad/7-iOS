@@ -52,6 +52,83 @@ def print_courses(log):
               f"| live reflection draws {s['live']}/{s['cubes']} | skipped draws {s['skipped']}")
 
 
+def diagnostic_windows(log):
+    """Match timing to a course visit and exclude audio samples spanning its edges."""
+    clock = re.compile(r"^\s*(\d+\.\d+)\s+(AV timing|submit|bank|ticks|audio|effects)\b(.*)$")
+    samples, visits = [], []
+    for line in log.splitlines():
+        m = clock.match(line)
+        if not m:
+            continue
+        t, kind = float(m[1]), m[2]
+        values = {k: float(x) for k, x in re.findall(r"([a-zA-Z]+)=(\d+(?:\.\d+)?)", m[3])}
+        if kind == "AV timing":
+            if values.get("course") in COURSES and values.get("elapsedMs") and "visit" in values:
+                visits.append((t - values["elapsedMs"]/1000, t, int(values["course"]), int(values["visit"])))
+        else:
+            samples.append((t, kind, values))
+    for start, end, course, visit in visits:
+        cpu, gpu, audio, effects, thermals = Counter(), Counter(), Counter(), Counter(), []
+        previous = last = None
+        for t, kind, row in samples:
+            if t < start or t > end:
+                continue
+            if kind == "ticks" and "thermal" in row:
+                thermals.append(int(row["thermal"]))
+            if kind in ("bank", "submit") and row.get("visit") == visit and row.get("n"):
+                if kind == "bank" and row.get("stream") in ((5, 6) if course == 5 else (course,)):
+                    agg, fields, late = cpu, ("guest", "wait"), "overCPU"
+                elif kind == "submit" and row.get("course") == course and row.get("phase") in (3, 9):
+                    agg, fields, late = gpu, ("sync", "encode", "drawable", "final", "queue", "gpu"), "overGPU"
+                else:
+                    continue
+                if not all(k in row for k in (*fields, late)):
+                    continue
+                n = int(row["n"])
+                agg["frames"] += n
+                agg["over"] += int(row[late])
+                for k in fields:
+                    agg[k] += row[k]*n
+            if kind == "audio" and all(k in row for k in ("blocks", "gaps", "queueFull")):
+                last = None
+                if previous and row["blocks"] > previous["blocks"]:
+                    delta = {k: int(row[k]-previous[k]) for k in ("blocks", "gaps", "queueFull")}
+                    if min(delta.values()) >= 0:
+                        audio.update(delta)
+                        last = t
+                previous = row
+            elif kind == "effects" and last is not None and 0 <= t-last < .5:
+                last = None
+                if not all(k in row for k in ("jobs", "mixUs", "over", "worstUs", "longest")):
+                    continue
+                effects["jobs"] += int(row["jobs"])
+                effects["mix"] += row["mixUs"]*row["jobs"]
+                effects["slow"] += int(row["over"])
+                effects["worst"] = max(effects["worst"], row["worstUs"])
+                effects["longest"] = max(effects["longest"], int(row["longest"]))
+        yield COURSES[course], visit, cpu, gpu, audio, effects, thermals
+
+
+def print_diagnostics(log):
+    for name, visit, cpu, gpu, audio, effects, thermals in diagnostic_windows(log):
+        prefix = f"{name} visit {visit}"
+        for tag, agg in (("CPU", cpu), ("Metal", gpu)):
+            n = agg["frames"]
+            if n:
+                means = " ".join(f"{k}={v/n:.2f}" for k, v in agg.items() if k not in ("frames", "over"))
+                print(f"{prefix} | {tag} mean ms {means} | over 16.67 ms on "
+                      f"{'CPU' if tag == 'CPU' else 'GPU'} {agg['over']}/{n}")
+        if audio["blocks"]:
+            print(f"{prefix} | audio gaps {audio['gaps']}/{audio['blocks']} | "
+                  f"missed notifications {audio['queueFull']}")
+        if effects["jobs"]:
+            print(f"{prefix} | effects mix {effects['mix']/effects['jobs']/1000:.2f} ms | "
+                  f"jobs over 5.33 ms {effects['slow']}/{effects['jobs']} | "
+                  f"worst {effects['worst']/1000:.2f} ms | longest gap {effects['longest']} blocks")
+        if thermals:
+            print(f"{prefix} | thermal state {thermals[0]} to {thermals[-1]} | peak {max(thermals)}")
+
+
 def displayed(log):
     """Use the compositor's presentation intervals, keeping phases separate."""
     phases = {}
@@ -99,6 +176,7 @@ def summary(log):
         print("Build", build[1])
     print_courses(log)
     print_displayed(log)
+    print_diagnostics(log)
     intervals = [(float(t), int(n), int(l), int(s)) for t, n, l, s in re.findall(
         r"(\d+\.\d+) +frame intervals=(\d+) over20ms=(\d+) over40ms=(\d+)", log)]
     values = {}

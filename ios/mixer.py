@@ -34,7 +34,26 @@ def promote(body, condition):
     local = lambda text: REG.sub(r'sr\1', text)
     rows = ['    {']
     rows += [f'        u128 sr{i}=ctx->gpr[{i}];' for i in regs]
-    rows += ['        do {', local(body).rstrip(), '        } while ('+local(condition)+');']
+    loop, test = local(body), local(condition)
+    loop = re.sub(r'spu_shufb\((sr\d+), \1, (sr\d+)\)', r'seven_shuffle_one(\1, \2)', loop)
+    # Addresses are evaluated in word zero. If the ONLY full-width use of
+    # a register is a single vector increment, carry a scalar address and
+    # apply the accumulated modulo-32-bit delta to all lanes at loop exit.
+    fixups = []
+    for reg in regs:
+        inc = re.compile(rf'\bsr{reg} = spu_ai\(sr{reg}, (-?\d+)\);')
+        match = inc.search(loop)
+        if not match or len(inc.findall(loop)) != 1:
+            continue
+        address = f'sr{reg}._u32[0]'
+        rest = inc.sub('', loop) + test
+        if re.search(rf'\bsr{reg}\b', rest.replace(address, '')):
+            continue
+        rows.append(f'        uint32_t addr{reg}={address};')
+        loop = inc.sub(f'addr{reg}+=(uint32_t)({match[1]});',loop)
+        loop, test = (x.replace(address,f'addr{reg}') for x in (loop,test))
+        fixups.append(f'        sr{reg}=spu_a(sr{reg},spu_splat_u32(addr{reg}-{address}));')
+    rows += ['        do {', loop.rstrip(), '        } while ('+test+');', *fixups]
     rows += [f'        ctx->gpr[{i}]=sr{i};' for i in regs if i in results]
     return '\n'.join([*rows, '    }', ''])
 

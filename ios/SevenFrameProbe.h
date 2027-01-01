@@ -77,6 +77,36 @@ static void seven_sample_scene(unsigned carDraws, rr7_hud_range hud,unsigned cou
     if (sevenSession && !sevenPreview)
         sevenPreview=seven_course_preview(&courses,sevenSession,sevenPhase,CACurrentMediaTime());
 }
+// Aggregate complete windows per scene. Signal the in-flight semaphore
+// first so reporting a sample never holds up the renderer.
+static void seven_submit_times(id<MTLCommandBuffer> cb, unsigned phase, unsigned session,
+                               double start, double acquired, double encoded,
+                               double borrowed, double prepared) {
+    double begin=cb.GPUStartTime, end=cb.GPUEndTime;
+    if (!(end>begin && begin>0)) return;
+    const double part[6]={acquired-start,encoded-acquired,borrowed-encoded,
+                          prepared-borrowed,MAX(0.,begin-prepared),end-begin};
+    typedef struct { unsigned phase, session, frames, late; double total[6], high[6]; } Stats;
+    static Stats w;
+    Stats done;
+    @synchronized(cb.commandQueue) {
+        if (w.phase!=phase || w.session!=session) w=(Stats){phase,session};
+        for (unsigned i=0;i<6;i++) {
+            w.total[i]+=1000.*part[i];
+            w.high[i]=MAX(w.high[i],1000.*part[i]);
+        }
+        w.late+=part[5]>1./60.;
+        if (++w.frames<120) return;
+        done=w;
+        w=(Stats){0};
+    }
+    for (unsigned i=0;i<6;i++) done.total[i]/=done.frames;
+    SevenLog("submit phase=%u course=%u visit=%u n=%u sync=%.2f encode=%.2f drawable=%.2f final=%.2f queue=%.2f gpu=%.2f overGPU=%u maxMs=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f",
+             done.phase,seven_course(session),session>>8,done.frames,done.total[0],done.total[1],
+             done.total[2],done.total[3],done.total[4],done.total[5],done.late,
+             done.high[0],done.high[1],done.high[2],done.high[3],done.high[4],done.high[5]);
+}
+
 static void seven_save_preview(id<MTLCommandBuffer> cb) {
     if (!sevenPreview || !seven_preview_pso || !seven_history || !seven_height || !seven_width) return;
     unsigned w=MIN((unsigned)seven_width,896u);

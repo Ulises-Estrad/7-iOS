@@ -10,17 +10,26 @@ static int pending;
 
 // Guest submits can arrive between vertical blanks. Wake immediately for
 // a fresh bank, with a timed poll for other writes to the FIFO.
-void SevenWaitPut(void) {
-    struct timespec deadline;
-    clock_gettime(CLOCK_REALTIME, &deadline);
-    deadline.tv_nsec += 2000000L;
-    if (deadline.tv_nsec >= 1000000000L) {
-        deadline.tv_nsec -= 1000000000L;
-        ++deadline.tv_sec;
-    }
+#include "SevenClock.h"
+uint64_t SevenWaitPut(uint64_t next_tick) {
     pthread_mutex_lock(&publication);
-    if (!pending) pthread_cond_timedwait(&published, &publication, &deadline);
+    if (!pending) {
+        long remaining=seven_poll_ns(seven_now_ns(),next_tick);
+        if (remaining) {
+            // pthread's deadline uses real time. Only convert the bounded
+            // relative wait. An overdue vblank never sleeps another 2 ms.
+            struct timespec deadline;
+            clock_gettime(CLOCK_REALTIME,&deadline);
+            deadline.tv_nsec+=remaining;
+            if (deadline.tv_nsec>=1000000000L) {
+                deadline.tv_nsec-=1000000000L;
+                ++deadline.tv_sec;
+            }
+            pthread_cond_timedwait(&published,&publication,&deadline);
+        }
+    }
     pthread_mutex_unlock(&publication);
+    return seven_now_ns();
 }
 static uint32_t publishedPut;
 

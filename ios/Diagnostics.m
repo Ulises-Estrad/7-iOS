@@ -129,8 +129,9 @@ void SevenBeginDiagnostics(void) {
     for (int i = 1; i <= 600; i += i < 10 ? 1 : 5) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * NSEC_PER_SEC),
                        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            SevenLog("ticks=%u flips=%u presented=%u drawables=%u", atomic_load(&ticks),
-                     cellGcm_flip_request_count(), ppu_boot_frames_presented(), atomic_load(&draws));
+            SevenLog("ticks=%u flips=%u presented=%u drawables=%u thermal=%ld", atomic_load(&ticks),
+                     cellGcm_flip_request_count(), ppu_boot_frames_presented(), atomic_load(&draws),
+                     (long)NSProcessInfo.processInfo.thermalState);
         });
     }
 }

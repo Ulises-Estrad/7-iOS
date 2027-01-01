@@ -1,0 +1,55 @@
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -1454,6 +1454,10 @@
+ }
+
+ #include "SevenFifo.h"
++#include "SevenPacket.h"
++extern int SevenDecodePacket(u32,u32,u32,u32);
++extern void SevenLog(const char *,...);
++static unsigned sevenPackets, sevenWords, sevenTails, sevenFlips;
+ void cellGcm_rsx_process_fifo(void)
+ {
+     pthread_mutex_lock(&publication);
+@@ -1488,6 +1492,8 @@
+      * by s_gcm_ctx_out_ea, which stays 0 on that path. */
+     if (!s_gcm_context_ea && !s_gcm_syscall_mode) return;
+     if (!s_inited) { rsx_state_init(&s_state); s_inited = 1; }
++    const int seven_stream=rsx_draw_engine_enabled() && !rsx_get_backend() &&
++        !rsx_live_draw_enabled();
+
+     /* Walk the FIFO exactly like the RSX: chase the guest-written `put` (an IO
+      * offset in the control register), decoding method headers and following
+@@ -1700,8 +1706,31 @@
+             u32 method = w & 0x1FFCu;
+             u32 subch  = (w >> 13) & 7;
+             if (subch == 7 && method == 0x1EACu && count == 1) {
+-                why = seven_retire_flip(put) ? "flip" : "incomplete-flip";
++                if (!seven_retire_flip(put)) { why="incomplete-flip"; break; }
++                const int tail=seven_state_tail(put);
++                sevenTails+=tail;
++                if (!(++sevenFlips%300)) {
++                    SevenLog("stream flips=%u tails=%u packets=%u words=%u",
++                             sevenFlips,sevenTails,sevenPackets,sevenWords);
++                    sevenPackets=sevenWords=sevenTails=0;
++                }
++                if (tail) continue;
++                why="flip";
+                 break;
++            }
++            // A single bounded lookup covers this whole published packet
++            // within its mapped one-MiB IO page. Never elide an active
++            // backend or a method with side effects outside this renderer.
++            const u32 step=type==0 ? 4u : 0u;
++            if (seven_stream && seven_plain_packet(subch,method,count,step)) {
++                const u32 first=s_fifo_getoff+4, last=s_fifo_getoff+4*count;
++                if (first>s_fifo_getoff && first<=last && (first>>20)==(last>>20) &&
++                    (put<s_fifo_getoff || last<put) &&
++                    SevenDecodePacket(method,count,step,gcm_io2ea(first))) {
++                    ++sevenPackets; sevenWords+=count;
++                    s_fifo_getoff=last+4;
++                    continue;
++                }
+             }
+             /* TCONST_FIFO=1: how the title actually streams vertex constants.
+              * NV4097_SET_TRANSFORM_CONSTANT is a 32-register window; if a block

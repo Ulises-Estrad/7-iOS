@@ -77,7 +77,13 @@ Check the entire car silhouette and both side margins. Compare the two race fram
 
 Run `python report.py Startup.log` on a saved log to compare frame times, sampled GPU time, brightness swings, withheld frames, announcer file failures and the audio counters. The scheduled rate uses complete 300-frame intervals between log timestamps. For build 13 and later, the separate screen table uses Metal presentation timestamps and groups intervals by detected scene. Each window covers up to 120 intervals. Scene changes end the previous window and start a new measurement. Windows shorter than 12 intervals are omitted unless they include a dropped or out-of-order presentation. Percentiles use 1 ms bins capped at 250 ms, and the worst time is uncapped. The screen rate includes held pictures. Check the black and white hold counters and the sampled world visibility alongside the rate. Verify smooth motion and sound on the device.
 
-### Build 15 AV Player test
+### Build 16 AV Player test
+
+Use the same iPhone, camera and graphics settings as the previous test. Check both edges of the road at Mist Falls as the trees pass close to the camera. Listen to a sustained engine sound during acceleration and compare it with music and menu sounds.
+
+This build reuses verified vertex data and sends only the shader constants a draw reads. It keeps the original draw order and resolution setting. Track shadows use the full camera width. The effects mixer processes multiple samples together and the game can hand short jobs to idle workers.
+
+The USB report separates the game update interval, the command buffer wait, Metal encoding, drawable acquisition, queue time and GPU execution. These stages can overlap. Use the displayed frame intervals for FPS. The report associates complete audio windows with individual visits and counts missed notifications, missing blocks and effects jobs over their 5.33 ms budget. It also records the device's thermal state during the test.
 
 Play each built-in course for about 65 seconds after the picture and AV controls appear. Keep the camera, graphics settings and controller input consistent across runs. The first 60 seconds of displayed frames form one sample. Once playback starts, hiding the controls keeps the timer running. Exiting early produces a separate partial sample. A new visit gets its own number even if you select the same course again.
 

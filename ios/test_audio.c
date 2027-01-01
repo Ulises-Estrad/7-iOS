@@ -50,7 +50,76 @@ static void test_continuity(void) {
     for (unsigned i=0;i<2*SevenFrames;i++) assert(block[i]==0);
 }
 
+
+static void test_periods(void) {
+    SevenJobMeter j={0};
+    const uint64_t ontime[]={1000,201000,5061000,5334333};
+    const uint64_t late[]={1000,51000,5251000,5334334};
+    const uint64_t invalid[]={501,303,811,2001};
+    seven_job_sample(&j,ontime);
+    seven_job_sample(&j,late);
+    seven_job_sample(&j,invalid);
+    assert(j.jobs==2 && j.over==1 && j.maximum==5333334 && j.worstMix==5200000);
+    assert(j.prepare+j.mix+j.submit==10666667);
+    SevenAudioCursor r={0};
+    float block[2*SevenFrames]={0};
+    block[2*SevenFrames-1]=.4f;
+    seven_dry_level(&r,block,1);
+    seven_dry_output(&r,block);
+    for (int i=0;i<3;i++) seven_dry_level(&r,block,0);
+    seven_dry_level(&r,block,1);
+    block[1]=.39f;
+    seven_dry_output(&r,block);
+    assert(r.run==0 && r.maxRun==3 && r.burst==1 && r.edges==1 && !r.joins);
+    assert(r.rawStep==.4f && r.outputStep<.011f && r.effectPeak==.4f);
+}
+
+static void test_sweep(void) {
+    SevenContinuity state={0};
+    float block[SevenFrames*2],ref[SevenFrames*2];
+    float previous=0, prior=0, worst=0, step=0, joined=0;
+    unsigned holes=0,real=0;
+    double phase=0,energy=0,rendered=0;
+    // Changing speed, a second harmonic, and isolated / clustered gaps.
+    // No recorded audio. Drive the input clock only on completed jobs.
+    for (unsigned b=0;b<1875;b++) {
+        int ready=b<6 || (b%18!=0 && b%20!=1);
+        for (unsigned i=0;i<SevenFrames;i++) {
+            double rate=85.+245.*(b*SevenFrames+i)/(1875.*SevenFrames);
+            if (ready) phase+=rate*6.283185307179586/48000.;
+            block[2*i]=ready ? (float)(.46*sin(phase)+.14*sin(phase*2)) : 0;
+            block[2*i+1]=-.4f*block[2*i];
+        }
+        if (!ready) ++holes;
+        memcpy(ref,block,sizeof ref);
+        unsigned recovery=state.loss;
+        seven_continue(&state,block,ready);
+        if (ready) {
+            unsigned start=recovery ? SevenJoin*2 : 0;
+            assert(!memcmp(block+start,ref+start,sizeof block-start*sizeof(float)));
+            ++real;
+        }
+        for (unsigned i=0;i<SevenFrames;i++) {
+            float delta=block[2*i]-previous;
+            if (i==0) step=fmaxf(step,fabsf(delta));
+            if (recovery || !ready) joined=fmaxf(joined,fabsf(delta-prior));
+            worst=fmaxf(worst,fabsf(delta));
+            if (ready) energy+=ref[2*i]*ref[2*i];
+            else rendered+=block[2*i]*block[2*i];
+            previous=block[2*i];
+            prior=delta;
+            assert(fabsf(block[2*i+1]+.4f*block[2*i])<.00001f);
+        }
+    }
+    assert(holes==197 && worst<.041f && joined<.010f);
+    assert(rendered*real>.9*energy*holes && rendered*real<1.10*energy*holes);
+    printf("Sweep %u holes, step %.6f, max %.6f, change %.6f, relative RMS %.3f\n",
+           holes,step,worst,joined,sqrt(rendered*real/(energy*holes)));
+}
+
 int main(void) {
+    test_periods();
+    test_sweep();
     test_continuity();
     const unsigned base=0x58000000;
     unsigned offset=0, slots[8]={0}, sent=0, got=0;

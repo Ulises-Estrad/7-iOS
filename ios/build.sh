@@ -40,7 +40,7 @@ clang -O2 ../ios/test_disc.c -o test_disc
 ./test_disc
 clang++ -std=c++20 -O2 -ffp-contract=off ../ios/test_replay_math.cpp -o test_replay_math
 ./test_replay_math
-clang -O2 -Isdk/include -Isdk/runtime/spu ../ios/test_spu.c -o test_spu
+clang -O2 -ffp-contract=off -Isdk/include -Isdk/runtime/spu ../ios/test_spu.c -o test_spu
 ./test_spu
 clang++ -std=c++20 -O1 ../shared/test_graphics.cpp -o test_graphics
 ./test_graphics
@@ -50,6 +50,12 @@ clang++ -std=c++20 -O2 -I. ../ios/test_exposure.cpp -o test_exposure
 ./test_exposure
 clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_vertices.c sdk/libs/video/rsx_vertex_compact.c sdk/libs/video/rsx_dispatch.c -o test_vertices
 ./test_vertices
+clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_mesh.c sdk/libs/video/rsx_dispatch.c -o test_mesh
+./test_mesh
+clang -O2 ../ios/test_constants.c -o test_constants
+./test_constants
+clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_packet.c sdk/libs/video/rsx_dispatch.c -o test_packet
+./test_packet
 clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_planes.c sdk/libs/video/rsx_texture_layout.c -o test_planes
 ./test_planes
 clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runtime/ppu ../ios/test_memory.c -o test_memory
@@ -60,6 +66,10 @@ xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk 
 python3 ../ios/guest.py
 clang -O2 -ffp-contract=off -fwrapv -I../ios -Isdk/include -Isdk/runtime/spu test_mixer_generated.c -o test_mixer
 ./test_mixer
+clang -O2 -ffp-contract=off -fwrapv -I../ios -Isdk/include -Isdk/runtime/spu test_envelope_generated.c -o test_envelope
+./test_envelope
+clang -O2 -pthread -I../ios -Isdk/include -Isdk/runtime/spu ../ios/test_jobs.c -o test_jobs
+./test_jobs
 clang -O1 -Isdk/include -Isdk/libs/system -Isdk/runtime/ppu -Isdk/runtime/platform -c ../ios/test_storage.c -o test_storage.o
 clang++ -std=c++20 -O1 -DSEVEN_TEST_STORAGE -Isdk/include -Isdk/runtime/ppu -Isdk/runtime/platform -Ippu ../shared/test_guest_menu.cpp test_storage.o -o test_guest_menu
 ./test_guest_menu
@@ -88,6 +98,9 @@ nm "$app/Seven" | grep ' _SevenGraphicsDraw$' > /dev/null
 nm "$app/Seven" | grep ' _SevenMenuPad$' > /dev/null
 nm "$app/Seven" | grep ' _SevenSaveResult$' > /dev/null
 nm "$app/Seven" | grep ' _SevenWaitPut$' > /dev/null
+nm "$app/Seven" | grep ' _SevenAudioStage$' > /dev/null
+nm "$app/Seven" | grep ' _SevenMeshBind$' > /dev/null
+nm "$app/Seven" | grep ' _SevenDecodePacket$' > /dev/null
 nm "$app/Seven" | grep ' _g_spu_stop_service_hook$' > /dev/null
 nm "$app/Seven" | grep ' _SevenIntro$' > /dev/null
 test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = 'Ridge Racer 7'
