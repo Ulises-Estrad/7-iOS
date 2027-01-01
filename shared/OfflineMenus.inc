@@ -377,6 +377,55 @@ void rr7_single_player_swg(ppu_context* ctx)
                 }
                 update_main_help_icons(resource);
             }
+            // The shortened movie applies only to the name card. The map and
+            // flag editors need their opening frames to initialize the cursor.
+            if (i==12) {
+                if (vm_read32(resource+75280)==55) {
+                vm_write32(resource+73188, 71388); vm_write32(resource+73192, 3);
+                vm_write32(resource+73196, 71892); vm_write32(resource+73200, 3);
+                vm_write32(resource+73204, 72288); vm_write32(resource+73208, 3);
+                vm_write32(resource+73212, 72328); vm_write32(resource+73216, 5);
+                vm_write32(resource+73220, 72384); vm_write32(resource+73224, 4);
+                vm_write32(resource+73228, 72384); vm_write32(resource+73232, 4);
+                vm_write32(resource+73236, 72432); vm_write32(resource+73240, 4);
+                vm_write32(resource+73244, 72508); vm_write32(resource+73248, 3);
+                vm_write32(resource+73252, 72584); vm_write32(resource+73256, 3);
+                vm_write32(resource+73260, 73124); vm_write32(resource+73264, 4);
+                vm_write32(resource+47132,9);
+                vm_write32(resource+47140,12);
+                vm_write32(resource+47148,0);
+                vm_write32(resource+47156,6);
+                vm_write32(resource+75280,13); }
+                replace_word(resource,0x9974,6013001,nameHelp);
+                replace_word(resource,0x997c,6032001,nameHelp);
+            }
+            if (i==13) {
+                for (unsigned off : {0x237c8u,0x250f9u})
+                    if (uint64_t(resource)+off+14<=ppu_vm_size &&
+                        !memcmp(vm_base+resource+off,"TEXT006013001",14))
+                        memcpy(vm_base+resource+off,"TEXT006099002",13);
+            }
+            if (i==19) {
+                // Enter the native map under the local name editor. At the flag
+                // confirmation reuse the original profile commit and autosave.
+                replace_word(resource,0xf5e8,1,7);
+                // One carousel covers every country. The native flag index is
+                // its artwork frame minus one. Group one starts at frame two.
+                replace_word(resource,0xf4e8,0,1);
+                replace_word(resource,0xf76c,13,60);
+                replace_word(resource,0x544c,8,9);
+                replace_word(resource,0x5460,0xa1,0x44);
+                replace_word(resource,0x85dc,8,7);
+                replace_word(resource,0x85f0,0xa1,0x99);
+                replace_word(resource,0xf5fc,0xb5,0x99);
+                replace_word(resource,0x5360,3,7);
+                replace_word(resource,0x5374,0x183,0x99);
+                if (vm_read32(resource+0x8628)==0x2e && vm_read32(resource+0x8634)==0x188) {
+                    for (unsigned off=0;off<0x70;off+=4)
+                        vm_write32(resource+0x8628+off,vm_read32(resource+0x23b0+off));
+                    vm_write32(resource+0x8698,0);
+                }
+            }
             if (i == 1 || i == 2) skip_single_choice_menu(resource, i == 2);
             // Time Attack normal entry has no intermediate decision. Result
             // reporting uses a separate branch and keeps its original movie.
@@ -418,7 +467,10 @@ void rr7_single_player_swg(ppu_context* ctx)
             }
             if (i == sidebar_menu) compact_side_bar(resource);
             if (i==14) replace_word(resource,0x1598,10,0xffffffffu);
-            if (i==options_sequence) replace_word(resource,0xbeec,0x5f,0xba);
+            if (i==options_sequence) {
+                replace_word(resource,0xbeec,0x5f,0xba);
+                replace_word(resource,0xda0c,3,1);
+            }
             // Keep the stock Options chrome and hide the retired Rating Filter list.
             if (i == graphics_menu) {
                 set_y(resource, 0x765, -2000);
@@ -481,6 +533,29 @@ void rr7_single_player_push(ppu_context* ctx)
         if (!menu.resource || offset < asset.bytecode_begin || offset >= asset.bytecode_end) continue;
         if (!i) {
             ctx->gpr[3] = change_main_operand(menu, offset, value);
+        } else if (i==options_sequence && value==1 && (offset==0xd124 || offset==0xd19c || offset==0xd214)) {
+            std::lock_guard lock(guard);
+            editorEntered=millis();
+            editorCancel=lastCancel;
+            editorKind=offset==0xd124 ? 1 : offset==0xd19c ? 2 : 3;
+        } else if ((i==20 && (offset==0x4170 || offset==0x20c || offset==0x300)) ||
+                   (i==21 && (offset==0x1728 || offset==0x30d0))) {
+            std::lock_guard lock(guard);
+            if (editorCancel) waitRelease=true;
+            editorCancel=false;
+            editorKind=0;
+        } else if (i==19 && (offset==0xf5e8 || offset==0x5360) && value==7) {
+            std::lock_guard lock(guard);
+            firstName=true;
+            lastSeen=0;
+        } else if (i==12 && offset==0x2194 && value==1) {
+            std::lock_guard lock(guard);
+            if (nameBack) {
+                nameBack=lastCancel=editorCancel=false;
+                editorKind=0;
+                closing=waitRelease=true;
+                nameCancelUntil=millis()+350;
+            }
         } else if (i==options_sequence && value==1 && (offset==0xbef4 || offset==0xbd48)) {
             requested_save_page.store(offset==0xbef4);
         } else if (i==17 && offset==0x12838 && value==2) {

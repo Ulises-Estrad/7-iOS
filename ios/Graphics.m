@@ -49,7 +49,17 @@ void SevenGraphicsTick(void) {
     CGDataProviderRelease(provider);
     CGColorSpaceRelease(cs);
 }
+int SevenStoreName(const char *name) {
+    @autoreleasepool {
+        NSString *text=[NSString stringWithUTF8String:name];
+        if (!text) return 0;
+        [NSUserDefaults.standardUserDefaults setObject:text forKey:@"playerName"];
+        return [[NSUserDefaults.standardUserDefaults stringForKey:@"playerName"] isEqualToString:text];
+    }
+}
 void SevenGraphicsInit(void) {
+    extern void SevenLoadName(const char*);
+    SevenLoadName([NSUserDefaults.standardUserDefaults stringForKey:@"playerName"].UTF8String);
     SevenLoadGraphics((unsigned)[NSUserDefaults.standardUserDefaults integerForKey:@"graphics"]);
     [NSTimer scheduledTimerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
         SevenGraphicsTick();

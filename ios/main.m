@@ -45,6 +45,7 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     self.window.rootViewController = controller;
     screen.backgroundColor = UIColor.blackColor;
     self.window.backgroundColor = UIColor.blackColor;
+    setenv("PS3_VERBOSE","0",1);  // Avoid a file lock on every guest semaphore wait.
     SevenBeginDiagnostics();
     [self.window makeKeyAndVisible];
     [screen setNeedsLayout];

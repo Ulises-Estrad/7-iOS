@@ -58,6 +58,10 @@ int SevenInitMetal(void) {
 void SevenBeginDiagnostics(void) {
     began = CACurrentMediaTime();
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    for (unsigned i=1;i<=3;i++) {
+        NSString *name = [NSString stringWithFormat:@"SevenFrame%u.rgba",i];
+        unlink([dir stringByAppendingPathComponent:name].fileSystemRepresentation);
+    }
     NSString *path = [dir stringByAppendingPathComponent:@"Startup.log"];
     rename(path.fileSystemRepresentation,
            [dir stringByAppendingPathComponent:@"Previous.log"].fileSystemRepresentation);

@@ -25,9 +25,9 @@ add_executable(Seven MACOSX_BUNDLE ../shared/NetDisc.cpp ../shared/Intro.cpp ../
 set_target_properties(Seven PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" LINKER_LANGUAGE CXX)
 set_source_files_properties(Graphics.m main.m Diagnostics.m Controller.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 set_source_files_properties(${PPU} PROPERTIES COMPILE_OPTIONS "-O2;-w")
-set_source_files_properties(${SPU} "${SDK}/runtime/spu/spu_dispatch_mt.c" PROPERTIES COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT COMPILE_OPTIONS "-O1;-w")
+set_source_files_properties(${SPU} "${SDK}/runtime/spu/spu_dispatch_mt.c" PROPERTIES COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT COMPILE_OPTIONS "-O2;-w")
 target_compile_options(Seven PRIVATE -ffp-contract=off)
-target_include_directories(Seven PRIVATE "../shared" "${GUEST}/ppu" "${SDK}/include" "${GUEST}" "${SDK}/libs/video"
+target_include_directories(Seven PRIVATE "." "../shared" "${GUEST}/ppu" "${SDK}/include" "${GUEST}" "${SDK}/libs/video"
     "${SDK}/runtime/ppu" "${SDK}/runtime/spu" "${SDK}/runtime/memory"
     "${SDK}/runtime/syscalls" "${SDK}/runtime/platform")
 target_link_libraries(Seven PRIVATE SDL2::SDL2 ps3recomp_runtime "-framework GameController" "-framework UIKit" "-framework AVFoundation" "-framework Metal" "-framework QuartzCore")

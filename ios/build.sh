@@ -22,9 +22,20 @@ clang -O2 -pthread ../ios/test_semaphore.c -o test_semaphore
 ./test_semaphore
 clang -O2 -pthread ../ios/test_fifo.c -o test_fifo
 ./test_fifo
+clang -O2 ../ios/test_audio.c -o test_audio
+./test_audio
+clang -O2 -I../shared ../ios/test_scanout.c -o test_scanout
+./test_scanout
+clang -O2 ../ios/test_disc.c -o test_disc
+./test_disc
+clang -O2 -Isdk/include -Isdk/runtime/spu ../ios/test_spu.c -o test_spu
+./test_spu
 clang++ -std=c++20 -O1 ../shared/test_graphics.cpp -o test_graphics
 ./test_graphics
 python3 ../ios/prepare.py
+python3 ../ios/check_metal.py
+clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_vertices.c sdk/libs/video/rsx_vertex_compact.c sdk/libs/video/rsx_dispatch.c -o test_vertices
+./test_vertices
 clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runtime/ppu ../ios/test_memory.c -o test_memory
 ./test_memory
 clang -O1 -Isdk/include -Isdk/libs/video ../ios/test_video.c -o test_video

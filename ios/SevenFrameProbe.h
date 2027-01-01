@@ -1,5 +1,5 @@
 // Sample seven scanlines from the source of the display blit. Keep only
-// aggregate brightness in Startup.log. No images or full-frame stalls.
+// aggregate brightness in Startup.log. Diagnostic previews are separate.
 extern void SevenLog(const char *, ...);
 static unsigned sevenFrames;
 static unsigned seven_sample_frame(void) {
@@ -44,5 +44,55 @@ static void seven_probe(id<MTLCommandBuffer> cb, id<MTLTexture> src, unsigned fr
         }
         SevenLog("frame=%u source=%lux%lu peak=%u lit=%u/%u alpha=%u", frame,
                  (unsigned long)w, (unsigned long)h, peak, lit, (unsigned)(7*w), alpha);
+    }];
+}
+
+// Three rotating app-local samples per run. They are read with diagnose.py.
+// Use the final presentation buffer, never the drawable or another app.
+static unsigned sevenPreview;
+static void seven_sample_scene(unsigned carDraws,int race) {
+    static unsigned inMachine,inRace,done;
+    sevenPreview=0;
+    if (done==3) return;
+    inMachine=!race && carDraws>=8 ? inMachine+1 : 0;
+    inRace=race ? inRace+1 : 0;
+    if (!(done&1) && inMachine==32) { sevenPreview=1; done|=1; }
+    if (!(done&2) && inRace>=24) {
+        sevenPreview=inRace==24 ? 2 : 3;
+        if (sevenPreview==3) done|=2;
+    }
+}
+static void seven_save_preview(id<MTLCommandBuffer> cb) {
+    if (!sevenPreview || !seven_preview_pso || !seven_history || !seven_height || !seven_width) return;
+    unsigned w=MIN((unsigned)seven_width,896u);
+    unsigned h=MAX(1u,(unsigned)(w*seven_height/seven_width));
+    if (h>512) return;
+    NSUInteger bytes=4*w*h;
+    id<MTLBuffer> out=[s_dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+    if (!out) return;
+    unsigned input[]={(unsigned)seven_width,(unsigned)seven_height,w,h};
+    id<MTLComputeCommandEncoder> c=[cb computeCommandEncoder];
+    if (!c) return;
+    [c setComputePipelineState:seven_preview_pso];
+    [c setBuffer:seven_history offset:0 atIndex:0];
+    [c setBuffer:out offset:0 atIndex:1];
+    [c setBytes:input length:sizeof input atIndex:2];
+    [c dispatchThreadgroups:MTLSizeMake((w+7)/8,(h+7)/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [c endEncoding];
+    unsigned frame=sevenFrames,which=sevenPreview;
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        if (completed.status!=MTLCommandBufferStatusCompleted) return;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+            @autoreleasepool {
+                NSString *file=[NSString stringWithFormat:@"Documents/SevenFrame%u.rgba",which];
+                NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:file];
+                uint32_t header[]={0x31523753u,frame,w,h};
+                NSMutableData *data=[NSMutableData dataWithCapacity:sizeof header+bytes];
+                [data appendBytes:header length:sizeof header];
+                [data appendBytes:out.contents length:bytes];
+                BOOL ok=[data writeToFile:path atomically:YES];
+                SevenLog("game preview=%u frame=%u size=%ux%u stored=%d",which,frame,w,h,ok);
+            }
+        });
     }];
 }

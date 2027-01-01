@@ -13,7 +13,12 @@ with tarfile.open(archive) as tar:
             raise ValueError(member.name)
         tar.extract(member)
 for p in Path('spu').glob('*/spu_recomp.*'):
-    p.write_text(p.read_text().replace('../../runtime/spu/', ''))
+    source=p.read_text().replace('../../runtime/spu/', '')
+    if p.suffix=='.c':
+        header='#include "spu_helpers.h"'
+        assert source.count(header)==1,p
+        source=source.replace(header,header+'\n#include "SevenSPU.h"')
+    p.write_text(source)
 p = Path('spu/spu_workloads.c')
 s = p.read_text()
 start = s.index('    if (rr7_dsp_fma_enabled())')
@@ -86,6 +91,9 @@ s = replace_once(s, '    CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL,
         return 4;
     }
     SevenLog("dispatching entry 0x%08X", entry);""")
+# The FIFO decoder can discover a flip after the first pending check.
+# Retire its bit now, as in the Windows clock, to avoid a second present.
+s = replace_once(s, 'if (fc != last_flip) {', 'if (fc != last_flip) {\n                cellGcm_take_flip_pending();')
 s = replace_once(s, '        Sleep(4);', '        SevenWaitPut();')
 s = replace_once(s, 'ULONGLONG next_tick = GetTickCount64();',
                  'ULONGLONG next_tick = GetTickCount64(); unsigned phase=0;')
@@ -241,6 +249,18 @@ path.write_bytes(text.encode('latin1'))
 hook(3, 'extern "C" void SevenOptionsManager(unsigned);', [
     ('void func_001BF42C(ppu_context* ctx) {',
      'if (ctx->lr==0x00288A50) SevenOptionsManager(uint32_t(ctx->gpr[3]));')])
+
+hook(3, 'extern "C" unsigned SevenOptionSound(unsigned);', [
+    ('void func_001AAF28(ppu_context* ctx) {',
+     'ctx->gpr[3]=SevenOptionSound(unsigned(ctx->gpr[3]));')])
+
+# 391B18 receives the audio event and copies the ready 7.1 block.
+path=Path('ppu/ppu_recomp.cpp_008.cpp')
+s=path.read_bytes().decode('latin1')
+s=replace_once(s,'#include "ppu_recomp.h"', '#include "ppu_recomp.h"\nextern "C" int SevenWriteAudio(uint64_t,uint64_t,uint64_t);')
+s=replace_once(s,'ctx->lr = 0x00391BFC; func_004023F8(ctx); DRAIN_TRAMPOLINE(ctx);',
+    "ctx->lr = 0x00391BFC;\n        if (!SevenWriteAudio(ctx->gpr[3],ctx->gpr[4],ctx->gpr[5])) { func_004023F8(ctx); DRAIN_TRAMPOLINE(ctx); }")
+path.write_bytes(s.encode('latin1'))
 
 # The slot table constructed at 38FC2C has parallel 0x190, 0x90 and
 # 0x60 arrays. Validate the index *before* multiplying it at 38F840.

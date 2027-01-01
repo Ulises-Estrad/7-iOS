@@ -23,7 +23,13 @@ text=text.replace(recipe+'.exe','Seven-optimized.exe')
 net=next(layout.glob('*1212_e3580d036ceb*net_disc.cpp'))
 forced=b'count>16 ? DiscOneRows+16 : candidates[rng%size]'
 assert net.read_bytes().count(forced)==1 and net.name in text
-(layout/'seven_music.cpp').write_bytes(net.read_bytes().replace(forced,b'candidates[rng%size]'))
+music=net.read_bytes().replace(forced,b'candidates[rng%size]')
+lookup=b'bool rr7_net_disc_lookup_text(ppu_context* ctx)'
+hook=b'    if (lookup_ufra_invitation(ctx)) return true;'
+assert music.count(lookup)==music.count(hook)==1
+music=music.replace(lookup,(intro.parent/'DiscHelp.inc').read_bytes()+b'\n'+lookup)
+music=music.replace(hook,b'    if (lookup_disc_help(ctx)) return true;\n'+hook)
+(layout/'seven_music.cpp').write_bytes(music)
 text=text.replace(net.name,'seven_music.cpp').replace(net.stem+'.obj','seven_music.obj')
 # Layer the tested preview fixes onto the later split-row renderer, without
 # overwriting objects or the archive used to reproduce the benchmark.

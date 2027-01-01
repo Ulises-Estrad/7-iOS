@@ -1,6 +1,7 @@
 #include "GraphicsLayout.hpp"
 #include "Display.h"
 #include "SavePage.hpp"
+#include "PlayerName.hpp"
 #include <atomic>
 #include <mutex>
 #include <chrono>
@@ -18,6 +19,15 @@ std::mutex guard;
 GraphicsPage page;
 SavePage save;
 bool showingSave, swallowBack;
+constexpr unsigned nameHelp=6099002;
+PlayerName editor;
+bool callSavedCue,firstName,editingName,nameBack,waitRelease,editorCancel,lastCancel;
+unsigned editorKind;
+uint64_t editorEntered,nameBackAt;
+std::atomic<uint64_t> nameCancelUntil;
+std::atomic<unsigned> nameRevision{1};
+std::mutex nameGuard;
+char localName[17]="Player";
 std::atomic<bool> requested_save_page{false};
 thread_local unsigned optionsManager;
 std::atomic<int> manualResult{0};
@@ -42,6 +52,23 @@ rr7_graphics_config unpack(unsigned bits) {
     return c;
 }
 }
+extern "C" void SevenPlayerName(char *out,unsigned capacity) {
+    if (!capacity) return;
+    std::lock_guard lock(nameGuard);
+    std::snprintf(out,capacity,"%s",localName);
+}
+extern "C" void SevenLoadName(const char *value) {
+    if (!value || !PlayerName::valid(value)) return;
+    std::lock_guard lock(nameGuard);
+    std::snprintf(localName,sizeof localName,"%s",value);
+    ++nameRevision;
+}
+extern "C" int SevenStoreName(const char*);
+extern "C" unsigned SevenOptionSound(unsigned label) {
+    if (label==0 && millis()<=nameCancelUntil.exchange(0)) return 1;
+    return label;
+}
+#include "ProfileText.inc"
 #include "OfflineMenus.inc"
 extern "C" void SevenOptionsManager(unsigned address) { optionsManager=address; }
 extern "C" void SevenSaveResult(int result) { manualResult=result; }
@@ -59,7 +86,39 @@ extern "C" unsigned SevenMenuPad(unsigned held) {
     const auto now=millis();
     unsigned pressed=held & ~lastButtons;
     lastButtons=held;
+    if (pressed&(confirm|cancel)) lastCancel=(pressed&cancel)!=0;
+    if (waitRelease) {
+        waitRelease=!!(held&(confirm|cancel));
+        if (waitRelease) return 0;
+    }
+    if (editorKind && now-editorEntered<1200 && (pressed&cancel)) editorCancel=true;
+    if (editorKind && (now-editorEntered>=1600 || (pressed&confirm))) {
+        editorKind=0; editorCancel=false;
+    }
+    // A map or flag movie can ignore Cancel until its opening animation ends.
+    if (editorKind && editorKind!=3 && editorCancel) return ((now-editorEntered)/35)%2 ? cancel : 0;
     if (!active(now)) return held;
+    if (editingName) {
+        if (!closing && !firstName && !nameBack && (pressed&cancel)) { nameBack=true; nameBackAt=now; }
+        // The guest card closes with OK. Retry only until its actual rClose action.
+        if (nameBack || closing) return nameBack && ((now-nameBackAt)/35)%2==0 ? confirm : 0;
+        pressed=editor.input(held,pressed,now)&(up|down|left|right|confirm);
+        if (pressed) {
+            bool saved=editor.edit(pressed,[](const char* value) {
+                if (!SevenStoreName(value)) return false;
+                SevenLoadName(value);
+                return true;
+            });
+            if (saved && firstName) {
+                firstName=editingName=false;
+                lastSeen=0;
+                waitRelease=true;
+                callSavedCue=true;
+            } else if (soundCount<8) sounds[soundCount++]=(pressed&confirm)?0:4;
+            ++revision;
+        }
+        return 0;
+    }
     if (showingSave) {
         if (!(held&cancel)) swallowBack=false;
         if (!closing && pressed) {
@@ -87,13 +146,43 @@ extern "C" bool SevenGraphicsDraw(ppu_context* ctx) {
     const auto resource=vm_read32(uint32_t(ctx->gpr[3])+8);
     if (resource<0x40000000u || resource>0xbfffffe0u || uint64_t(resource)+32>ppu_vm_size) return false;
     auto header=vm_base+resource;
-    if (memcmp(header,"SWG\0",4) || memcmp(header+8,"OptionRating",13) ||
-        uint64_t(resource)+0x17f78>ppu_vm_size || vm_read32(resource+0x74)!=0x190 ||
-        vm_read32(resource+0x7c)!=0x17f78) return false;
+    if (memcmp(header,"SWG\0",4)) return false;
+    static thread_local bool drewMain;
+    if (!memcmp(header+8,"MainMenu",9)) drewMain=true;
+    if (!memcmp(header+8,"CommonSideBar",14)) {
+        bool visible=drewMain;
+        drewMain=false;
+        return !visible;
+    }
+    if (!memcmp(header+8,"CommonCourseSelect",19)) drewMain=false;
+    auto matches=[&](unsigned i) {
+        auto& asset=menu_assets[i];
+        return !memcmp(header+8,asset.name,std::strlen(asset.name)+1) &&
+            uint64_t(resource)+asset.bytecode_end<=ppu_vm_size &&
+            vm_read32(resource+0x74)==asset.bytecode_begin && vm_read32(resource+0x7c)==asset.bytecode_end;
+    };
+    const bool onboarding=matches(19);
+    const bool card=matches(12);
+    if (!card && !onboarding && !matches(graphics_menu)) return false;
     std::unique_lock lock(guard);
+    if (onboarding && !firstName) {
+        bool play=callSavedCue;
+        callSavedCue=false;
+        lock.unlock();
+        if (play) call_guest(ctx,func_001AAF28,0);
+        return false;
+    }
+    bool name=card || onboarding, savePage=!name && requested_save_page.load();
     auto now=millis();
-    if (!active(now) || showingSave!=requested_save_page.load()) {
-        showingSave=requested_save_page.load();
+    if (!active(now) || showingSave!=savePage || editingName!=name) {
+        showingSave=savePage;
+        editingName=name;
+        nameBack=card && (lastCancel || editorCancel);
+        nameBackAt=now;
+        if (name) {
+            editor={};
+            SevenPlayerName(editor.draft_name,sizeof editor.draft_name);
+        }
         swallowBack=false;
         save={};
         save.reset=fs::is_regular_file(resetMarker);
@@ -127,11 +216,15 @@ extern "C" bool SevenGraphicsDraw(ppu_context* ctx) {
         call.gpr[5]=0;
         call_guest(&call,func_001BF42C,optionsManager);
     }
-    // Keep the stock page title, transition and help strip.
-    return false;
+    // Hide the original card only while replacing it with the local editor.
+    return name;
 }
 static constexpr unsigned helpBase=6099100;
 extern "C" unsigned SevenGraphicsHelpKey(unsigned id) {
+    if (id==nameHelp) {
+        std::lock_guard lock(guard);
+        return nameHelp+unsigned(editor.status!=nullptr);
+    }
     if (id==6008001 && requested_save_page) return 6099050;
     if (id!=6008005) return id;
     std::lock_guard lock(guard);
@@ -139,6 +232,7 @@ extern "C" unsigned SevenGraphicsHelpKey(unsigned id) {
     return helpBase+(page.status ? (page.focused==reset_row ? 8 : 9) : page.focused);
 }
 extern "C" bool SevenGraphicsText(ppu_context* ctx) {
+    if (lookup_player_name(ctx) || lookup_ufra_invitation(ctx)) return true;
     const unsigned id=SevenGraphicsHelpKey(ctx->gpr[4]);
     const bool saveTip=id>=saveHelp && id<saveHelp+7;
     const bool help=id>=helpBase && id<helpBase+10;
@@ -156,6 +250,15 @@ extern "C" bool SevenGraphicsText(ppu_context* ctx) {
         case 10003003: text="Load Ghost"; break;
         case 10003007: text="Choose a saved ghost for this course and machine category."; scroll=true; break;
         case 6001009: case 7001: text="Player Profile"; break;
+        case 6001018: text="Edit your player name and map location."; scroll=true; break;
+        case 6011070: text="Edit Player Name"; break;
+        case 6011100: text="Change your local player name."; scroll=true; break;
+        case nameHelp: case nameHelp+1: text="Choose characters and select Save Name."; scroll=true; break;
+        case 7001019: text="Save Data"; break;
+        case 7001020: text="Delete Data"; break;
+        case 8008009: text="Unlimited Nitrous is now selectable in Arcade and Time Attack! \n"
+            "Select Unlimited Nitrous at the Pre-race Confirmation Screen to use Unlimited Nitrous. "
+            "Experience the thrill of endless nitrous!"; break;
         default:
             if ((id>=5002006 && id<=5002011) || (id>=5016001 && id<=5016004) ||
                 (id>=6010018 && id<=6010035) || (id>=6010038 && id<=6010045) ||
@@ -198,6 +301,7 @@ extern "C" void SevenGraphicsPixels(uint8_t* pixels,unsigned density) {
     GraphicsPage snapshot;
     {
         std::lock_guard lock(guard);
+        if (editingName) {editor.draw({pixels,960*4*density,int(density)},firstName); return;}
         if (showingSave) {save.draw({pixels,960*4*density,int(density)});return;}
         snapshot=page;
     }

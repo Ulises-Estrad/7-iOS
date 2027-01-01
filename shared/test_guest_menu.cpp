@@ -15,10 +15,16 @@ uint32_t ppu_vm_size=movie+0x40000;
 uint8_t* vm_base;
 PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 void SevenStoreGraphics(unsigned value) { stored=value; }
+int SevenStoreName(const char *value) { return PlayerName::valid(value); }
+uint16_t vm_read16(uint64_t a) {uint16_t v; memcpy(&v,vm_base+a,2); return __builtin_bswap16(v);}
 uint32_t vm_read32(uint64_t a) {uint32_t v; memcpy(&v,vm_base+a,4); return __builtin_bswap32(v);}
 void vm_write16(uint64_t a,uint16_t v) {v=__builtin_bswap16(v); memcpy(vm_base+a,&v,2);}
 void vm_write32(uint64_t a,uint32_t v) {v=__builtin_bswap32(v); memcpy(vm_base+a,&v,4);}
 void vm_write64(uint64_t a,uint64_t v) {v=__builtin_bswap64(v); memcpy(vm_base+a,&v,8);}
+}
+void func_0013A6E4(ppu_context* c) {
+    assert(!SevenGraphicsText(c)); // recursive lookup must go to the guest
+    c->gpr[3]=0xd000;
 }
 void func_003FF7B4(ppu_context* c) {
     auto length=c->gpr[3];
@@ -88,6 +94,73 @@ int main() {
     assert(save.ask && !save.yes);
     assert(!SevenMenuPad(cancel) && !save.ask && !SevenMenuPad(cancel));
     SevenMenuPad(0);assert(SevenMenuPad(cancel)==cancel);
+    auto movieNamed=[&](unsigned index) {
+        ctx.gpr[3]=0x1000;
+        memset(vm_base+movie,0,0x40000);
+        memcpy(vm_base+movie,"SWG",3);
+        auto& asset=menu_assets[index];
+        strcpy((char*)vm_base+movie+8,asset.name);
+        vm_write32(movie+0x74,asset.bytecode_begin);
+        vm_write32(movie+0x7c,asset.bytecode_end);
+    };
+    auto push=[&](unsigned off,unsigned value) {
+        ctx.gpr[9]=movie+off;
+        ctx.gpr[3]=value;
+        rr7_single_player_push(&ctx);
+        ctx.gpr[3]=0x1000;
+    };
+    auto tap=[](unsigned key) { SevenMenuPad(key); SevenMenuPad(0); };
+    movieNamed(0); assert(!SevenGraphicsDraw(&ctx));
+    movieNamed(6); assert(!SevenGraphicsDraw(&ctx)); assert(SevenGraphicsDraw(&ctx));
+    movieNamed(0); assert(!SevenGraphicsDraw(&ctx));
+    movieNamed(17); assert(!SevenGraphicsDraw(&ctx));
+    movieNamed(6); assert(SevenGraphicsDraw(&ctx));
+    SevenLoadName("Jan");
+    SevenLoadName("                 ");
+    assert(!strcmp(localName,"Jan") && !PlayerName::valid("~"));
+    for(unsigned id : {6011070u,6011100u,6001018u,5002003u,8003001u,14008025u}) {
+        ctx.gpr[4]=id;
+        assert(SevenGraphicsText(&ctx));
+        if (id==5002003) assert(vm_read16(ctx.gpr[3]+2)==menu_glyph('J'));
+    }
+    lastSeen=0;
+    movieNamed(9); rr7_single_player_swg(&ctx);
+    tap(confirm); push(0xd214,1);
+    tap(cancel);
+    movieNamed(12); vm_write32(movie+0x9974,6013001);
+    rr7_single_player_swg(&ctx);
+    assert(vm_read32(movie+0x9974)==nameHelp && SevenGraphicsDraw(&ctx));
+    assert(nameBack && SevenMenuPad(0)==confirm);
+    push(0x2194,1);
+    assert(!nameBack && closing && SevenOptionSound(0)==1 && !SevenOptionSound(0));
+    assert(!SevenGraphicsRevision());
+    SevenMenuPad(0); lastSeen=0;tap(confirm);assert(SevenGraphicsDraw(&ctx));
+    tap(confirm); // JanA
+    tap(up); tap(right);
+    assert(editor.focused==PlayerName::name_apply);
+    std::vector<uint8_t> pixels(960*540*4);
+    SevenGraphicsPixels(pixels.data(),1);
+    assert(std::count_if(pixels.begin(),pixels.end(),[](auto b){return b!=0;})>12000);
+    if (std::getenv("SEVEN_EXPORT_TEST_UI")) {
+        std::ofstream out("name.raw",std::ios::binary);
+        out.write((const char*)pixels.data(),pixels.size());
+    }
+    tap(confirm);
+    assert(!strcmp(localName,"JanA"));
+    ctx.gpr[4]=5002003;
+    assert(SevenGraphicsText(&ctx) && vm_read16(ctx.gpr[3]+8)==menu_glyph('A'));
+    ctx.gpr[4]=8009008;
+    vm_write16(0xd002,0xff9c);
+    assert(SevenGraphicsText(&ctx) && vm_read16(ctx.gpr[3]+2)==menu_glyph('J'));
+    assert(vm_read16(ctx.gpr[3]+8)==menu_glyph('A') && vm_read16(ctx.gpr[3]+10)==0);
+    lastSeen=0;
+    movieNamed(19); vm_write32(movie+0xf5e8,1);
+    rr7_single_player_swg(&ctx);
+    assert(vm_read32(movie+0xf5e8)==7); push(0xf5e8,7);
+    assert(firstName && SevenGraphicsDraw(&ctx)); tap(cancel);
+    assert(!nameBack); tap(up); tap(right); tap(confirm);
+    assert(!firstName && !SevenGraphicsDraw(&ctx) && !SevenGraphicsRevision());
+    puts("PASS: sidebar visibility, early Circle, name persistence, invitation glyphs and first-run handoff");
     puts("PASS: manual save dispatch, results and cancellation");
     puts("PASS: guest page, help keys, sound, held Confirm, Apply, persistence and Back");
 }

@@ -43,16 +43,40 @@ async def live(device):
                 print(line[line.index("[RR7]"):], flush=True)
 
 
-async def fetch(device, bundle, previous):
+PREVIEWS = {'machine': 1, 'race-a': 2, 'race-b': 3}
+
+
+def preview_png(data):
+    """Convert the bounded, top-down RGBA readback without image dependencies."""
+    import struct
+    import zlib
+    if len(data) < 16:
+        raise ValueError("Incomplete frame header")
+    magic, frame, w, h = struct.unpack_from("<4I", data)
+    if (magic != 0x31523753 or not 0 < w <= 896 or not 0 < h <= 512
+            or len(data) != 16 + 4*w*h):
+        raise ValueError("Invalid game preview")
+
+    def chunk(kind, body):
+        return struct.pack(">I",len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind+body))
+
+    pixels = b"".join(b"\0"+data[n:n+4*w] for n in range(16, len(data), 4*w))
+    return frame, (b"\x89PNG\r\n\x1a\n" + chunk(b'IHDR', struct.pack(">IIBBBBB", w,h,8,6,0,0,0))
+                   + chunk(b'IDAT', zlib.compress(pixels, 5)) + chunk(b'IEND',b''))
+
+
+async def fetch(device, bundle, previous, frame=None):
     name = "Previous.log" if previous else "Startup.log"
+    if frame:
+        name = f"SevenFrame{PREVIEWS[frame]}.rgba"
     async with await HouseArrestService.create(device, bundle, documents_only=True) as files:
         names = await files.listdir("/Documents")
         if name not in names:
             raise SystemExit(f"USB Documents access verified. {name} hasn't been created yet.")
         path = "/Documents/" + name
         stat = await files.stat(path)
-        if stat["st_ifmt"] != "S_IFREG" or int(stat["st_size"]) > 512 * 1024:
-            raise SystemExit("Unexpected log size or file type.")
+        if stat["st_ifmt"] != "S_IFREG" or int(stat["st_size"]) > 2 * 1024 * 1024:
+            raise SystemExit("Unexpected diagnostic size or file type.")
         return await files.get_file_contents(path)
 
 
@@ -78,7 +102,10 @@ async def main(args):
             except TimeoutError:
                 pass
             return
-        log = await fetch(device, bundle, args.previous)
+        log = await fetch(device, bundle, args.previous, args.frame)
+        if args.frame:
+            frame, log = preview_png(log)
+            print(f"Game preview {args.frame} at frame {frame}")
         if args.out:
             with args.out.open("xb") as f:
                 f.write(log)
@@ -90,11 +117,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", help="Resigned bundle ID if multiple copies are installed")
     parser.add_argument("--wait", type=int, default=0, help="Seconds to wait for USB")
-    parser.add_argument("--out", type=Path, help="New local file for the selected log")
+    parser.add_argument("--out", type=Path, help="New local file for a log or PNG preview")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--previous", action="store_true", help="Read the previous launch")
     mode.add_argument("--live", type=int, metavar="SECONDS", help="Stream only [RR7] milestones")
+    mode.add_argument("--frame", choices=PREVIEWS, help="Read a local game preview as PNG")
     args = parser.parse_args()
+    if args.frame and not args.out:
+        parser.error("--frame requires --out")
     if args.live and args.out:
         parser.error("--out requires a saved log")
     try:

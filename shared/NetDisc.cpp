@@ -176,7 +176,10 @@ const std::vector<Track>& tracks()
             return lower_ascii(a.title) < lower_ascii(b.title);
         });
         if (found.size() > NetDiscCapacity) found.resize(NetDiscCapacity);
-        SevenLog("Net Disc 2 loaded %zu tracks",found.size());
+        const auto described=std::count_if(found.begin(),found.end(),[](const Track& t){
+            return !t.description.empty() && !t.artist.empty();
+        });
+        SevenLog("Net Disc 2 loaded %zu tracks, %zu descriptions",found.size(),size_t(described));
         if (!found.empty()) std::fprintf(stderr, "[Net Disc 2] Read %zu looped WAVs\n", found.size());
         return found;
     }();
@@ -382,12 +385,26 @@ bool rr7_net_disc_available(ppu_context* ctx)
     return true;
 }
 
+#include "DiscHelp.inc"
+
 // The original text builder caches a shaped line under its numeric message ID.
 bool rr7_net_disc_lookup_text(ppu_context* ctx)
 {
+    static std::atomic<unsigned> seen{0};
+    if (lookup_disc_help(ctx)) {
+        if (!(seen.load(std::memory_order_relaxed)&1) && !(seen.fetch_or(1)&1))
+            SevenLog("Net Disc 2 selector help");
+        return true;
+    }
     const uint32_t index = uint32_t(ctx->gpr[4])-TitleTextId;
     if (index >= guest_text.size() || !guest_rows.load(std::memory_order_acquire)) return false;
     if (!guest_text[index]) return false;
+    if (index<3*NetDiscCapacity) {
+        const unsigned group=index/NetDiscCapacity, flag=2u<<group;
+        if (!(seen.load(std::memory_order_relaxed)&flag) && !(seen.fetch_or(flag)&flag))
+            SevenLog("Net Disc 2 %s lookup slot=%u",
+                group==2 ? "description" : group ? "artist" : "title",index%NetDiscCapacity);
+    }
     ctx->gpr[3] = guest_text[index];
     return true;
 }
@@ -541,7 +558,10 @@ bool rr7_stock_disc_start(ppu_context* ctx)
     // The caller has already stopped the preceding selection. The stream
     // inside CStreamBgm starts at +4, the address used by the stop hook.
     const uint32_t owner = uint32_t(ctx->gpr[3])+4;
-    if (!rr7_stock_music_start(owner, uint32_t(ctx->gpr[4]))) return false;
+    unsigned slot=uint32_t(ctx->gpr[4]);
+    bool ok=rr7_stock_music_start(owner,slot);
+    SevenLog("Disc 1 start slot=%u opened=%d",slot,int(ok));
+    if (!ok) return false;
     ctx->gpr[3] = 0;
     return true;
 }
@@ -574,7 +594,8 @@ bool rr7_stock_disc_gain(ppu_context* ctx)
         std::memcpy(&floor_db,&bits,sizeof(floor_db));
     }
     const float db = float(ctx->fpr[1]);
-    const float amplitude = db <= floor_db ? 0.f : std::pow(10.f,db/20.f);
+    const float amplitude = !std::isfinite(db) || db<=floor_db ? 0.f :
+                            std::pow(10.f,std::min(db,0.f)/20.f);
     const uint32_t owner=uint32_t(ctx->gpr[3]);
     if (!rr7_stock_music_gain(owner,amplitude)) {
         std::lock_guard lock(voice_mutex);

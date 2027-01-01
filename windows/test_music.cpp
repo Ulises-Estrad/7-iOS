@@ -36,7 +36,13 @@ bool rr7_stock_music_pause(uint32_t, bool) { return false; }
 bool rr7_stock_music_gain(uint32_t, float) { return false; }
 void rr7_stock_music_stop(uint32_t) {}
 void rr7_stock_music_mix(float *, uint32_t) {}
-void func_003FF7B4(ppu_context *c) { c->gpr[3] = 0x20000; }
+void func_003FF7B4(ppu_context *c) {
+  static unsigned next = 0x20000;
+  auto size = c->gpr[3];
+  assert(size && size <= 0x70000 - next);
+  c->gpr[3] = next;
+  next += (unsigned(size) + 15) & ~15u;
+}
 static unsigned seq;
 void func_00404D80(ppu_context *c) { c->gpr[3] = seq++; }
 void func_0012AB04(ppu_context *c) { c->gpr[3] = seq++; }
@@ -78,6 +84,10 @@ int main() {
     assert(!memcmp(backing + 0x70000, backing + c.gpr[3],
                    menu_text_bytes(s, scroll)));
   };
+  check(3003007, "Play the additional songs on Net Disc 2.", true);
+  check(6005014, "Choose Disc 1 for the original songs, Net Disc 2 for additional songs, or Super Shuffle for both.", true);
+  c.gpr[4] = 3003006;
+  assert(!rr7_net_disc_lookup_text(&c));
   for (unsigned i = 0; i < 40; i++) {
     const auto &t = tracks()[i];
     assert(!t.artist.empty() && !t.description.empty());
