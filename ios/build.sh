@@ -44,11 +44,11 @@ clang++ -std=c++20 -O2 -ffp-contract=off ../ios/test_replay_math.cpp -o test_rep
 ./test_replay_math
 clang -O2 -ffp-contract=off -Isdk/include -Isdk/runtime/spu ../ios/test_spu.c -o test_spu
 ./test_spu
-clang -O2 -pthread -Isdk/include -Isdk/runtime/spu ../ios/test_mfc.c -o test_mfc
-./test_mfc
 clang++ -std=c++20 -O1 ../shared/test_graphics.cpp -o test_graphics
 ./test_graphics
 python3 ../ios/prepare.py
+clang -O2 -pthread -Isdk/include -Isdk/runtime/spu ../ios/test_mfc.c -o test_mfc
+./test_mfc
 python3 ../ios/check_metal.py
 clang++ -std=c++20 -O2 -I. ../ios/test_exposure.cpp -o test_exposure
 ./test_exposure
