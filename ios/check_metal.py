@@ -11,6 +11,9 @@ helper = source.split('static NSString* const kEngHelperMSL = @\n', 1)[1].split(
 helper = helper.replace('#include "DisplayShader.inc"', (video / 'DisplayShader.inc').read_text().strip())
 metal = ''.join(ast.literal_eval(line) for line in helper.splitlines() if line.strip())
 assert all((' '+name+'(') in metal for name in ('eng_fullscreen_vs', 'eng_blit_fs', 'eng_depth_fs', 'seven_exposure', 'seven_preview'))
+# Exercise exactly the same decision logic on the build host, without a GPU.
+filter_src = metal[metal.index('struct SevenExposure'):metal.index('kernel void seven_exposure')]
+Path('exposure.hpp').write_text('using uint = unsigned;\n' + filter_src.replace('device SevenExposure', 'SevenExposure'))
 path = Path('display.metal')
 path.write_text(metal)
 if sys.platform == 'darwin' and shutil.which('xcrun'):

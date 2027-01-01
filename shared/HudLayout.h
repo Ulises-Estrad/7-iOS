@@ -199,11 +199,10 @@ static inline void rr7_anchor_sprite(const rr7_hud_range *range,unsigned draw,co
         viewport->TopLeftY+=cy>0 ? -pad_y : pad_y;
     } else if (range->kind==RR7_HUD_AV) {
         if (cy<-.65f) {
-            /* The guest scrolls and clips one complete control ribbon to its
-               design width. Fit both axes uniformly and dock its baseline. */
-            const float scale=(float)width_px/1280u;
-            viewport->Width=scale*1280u; viewport->Height=scale*720u;
-            viewport->TopLeftX=0.f; viewport->TopLeftY=height_px-viewport->Height;
+            /* The controls occupy one scrolling guest ribbon. Only the
+               background extends to the edges. Keep the same fitted glyph
+               scale and bottom margin as the header and the gradient. */
+            viewport->TopLeftY+=pad_y;
         } else if (cy>.55f) {
             viewport->TopLeftY-=pad_y;  /* song banner is top-center */
         }

@@ -35,7 +35,8 @@ Path('font_overrides.cpp').write_text(font)
 Path('dmux_overrides.cpp').write_text((host/'dmux_overrides.cpp').read_text())
 Path('media_trace.h').write_text((host/'media_trace.h').read_text().replace('<windows.h>', '"win32_compat.h"'))
 s = Path('sdk/templates/project/main.cpp').read_text()
-s = s.replace('int main(int argc, char** argv)', '''extern "C" void rr7_register_font_overrides();
+s = s.replace('int main(int argc, char** argv)', '''extern "C" void cellVideoOut_set_resolution(uint8_t);
+extern "C" void rr7_register_font_overrides();
 extern "C" void rr7_register_hle_overrides();
 extern "C" void rr7_register_pamf_overrides();
 extern "C" void rr7_register_dmux_overrides();
@@ -48,7 +49,10 @@ extern "C" void vm_write_bytes(uint64_t addr, const void *source, uint32_t lengt
         memcpy(vm_base + offset, source, length);
 }
 extern "C" int seven_start(int argc, char** argv)''')
-s = s.replace('    lv2_init_syscalls();', '''    rr7_register_hle_overrides();
+s = s.replace('    lv2_init_syscalls();', '''    // Same guest video mode as windows/host/main.cpp, independent of the
+    // phone's native canvas and the world-only resolution scale.
+    cellVideoOut_set_resolution(1);
+    rr7_register_hle_overrides();
     rr7_register_font_overrides();
     rr7_register_pamf_overrides();
     rr7_register_dmux_overrides();
@@ -156,12 +160,20 @@ for num, hooks in json.loads((shared/'music_hooks.json').read_text()).items():
     path.write_bytes(text.encode('latin1'))
 
 raw = unit.read_bytes()
+# Windows ready1024. Retain the original non-due and unfinished paths.
+a = raw.index(b'loc_000BDD94:')
+b = raw.index(b'ctx->lr = 0x000BDDA8; func_000BC7C8(ctx);', a)
+old = b'if ((!((ctx->cr >> 0) & 2))) goto loc_000BDC40;'
+assert raw[a:b].count(old)==1
+raw = raw[:a] + raw[a:b].replace(old,b"""if ((!((ctx->cr >> 0) & 2)) &&
+            !seven_ready_label(ctx->thread_id,ctx->gpr[9],ctx->gpr[0]))
+            goto loc_000BDC40;""") + raw[b:]
 # Windows ready-wait 1037. Read the actual fence again on a due frame.
 start=raw.index(b'loc_000BDC28:')
 line=b'ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0x0);'
 pos=raw.index(line,start)+len(line)
 raw=raw[:pos]+b"""
-        if (!ctx->gpr[0] && (ctx->cr & (2u<<12)) && uint32_t(ctx->gpr[9])==0x20000800u) {
+        if (!ctx->gpr[0] && ctx->thread_id==1 && (ctx->cr & (2u<<12)) && ctx->gpr[9]==0x20000800u) {
             const auto limit=std::chrono::steady_clock::now()+std::chrono::milliseconds(1);
             do {
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
@@ -173,7 +185,8 @@ begin = raw.index(b'vm_write32(ctx->gpr[3] + 0x0, ctx->gpr[0]);', anchor)
 label = b'vm_write32(ctx->gpr[11] + 0x0, ctx->gpr[0]);'
 end = raw.index(label, begin) + len(label)
 assert 0 < begin-anchor < 1600 and end-begin < 300
-unit.write_bytes(b"""#include <chrono>
+unit.write_bytes(b"""#include "SevenReady.h"
+#include <chrono>
 #include <thread>
 extern "C" void SevenScene(unsigned);
 extern "C" void SevenBeginPut(void);
@@ -181,15 +194,24 @@ extern "C" int SevenEndPut(unsigned);
 extern "C" void SevenLog(const char *, ...);
 """ + raw[:begin] + b"""{
         const unsigned put = (unsigned)ctx->gpr[0];
+        const auto submitted=std::chrono::steady_clock::now();
         SevenBeginPut();
         SevenScene(vm_read32(0x103996e4));
         """ + raw[begin:end] + b"""
         int consumed = SevenEndPut(put);
-        static unsigned frames, timeouts;
+        static thread_local unsigned frames, timeouts, count;
+        static thread_local double sum, maximum;
+        const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-submitted).count();
+        sum+=ms;
+        if (ms>maximum) maximum=ms;
+        ++count;
         ++frames;
-        if ((!consumed && ++timeouts <= 3) || frames == 1 || (frames <= 36000 && frames % 300 == 0))
-            SevenLog("publication=%u put=%08X consumed=%d timeouts=%u menu=%u",
-                     frames, put, consumed, timeouts, (unsigned)vm_read32(0x103996E4));
+        if ((!consumed && ++timeouts <= 3) || frames == 1 || (frames <= 36000 && frames % 300 == 0)) {
+            SevenLog("publication=%u put=%08X consumed=%d timeouts=%u menu=%u waitMs=%.3f peakWaitMs=%.3f",
+                     frames, put, consumed, timeouts, (unsigned)vm_read32(0x103996E4),sum/count, maximum);
+            count=0;
+            sum=maximum=0;
+        }
         }""" + raw[end:])
 
 # Same SWG entry point and text lookup as the Windows guest.

@@ -65,7 +65,7 @@ struct PlayerName {
     }
     void draw(const UiSurface& ui,bool first) const {
         constexpr uint32_t white=0xffffffffu, gold=0xffffbf00u;
-        ui.text(145,69,first ? "Choose Your Player Name" : "Edit Player Name",.74f,white,.97f);
+        if (first) ui.text(145,69,"Choose Your Player Name",.74f,white,.97f);
         draw_options_frame(ui,85,380);
         ui.text(179,120,draft_name[0] ? draft_name : "Enter a name",1.03f,gold);
         draw_options_rule(ui,137);

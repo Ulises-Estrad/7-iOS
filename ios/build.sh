@@ -22,6 +22,10 @@ clang -O2 -pthread ../ios/test_semaphore.c -o test_semaphore
 ./test_semaphore
 clang -O2 -pthread ../ios/test_fifo.c -o test_fifo
 ./test_fifo
+clang -O2 ../ios/test_flip.c -o test_flip
+./test_flip
+clang -O2 ../ios/test_pacing.c -o test_pacing
+./test_pacing
 clang -O2 ../ios/test_audio.c -o test_audio
 ./test_audio
 clang -O2 -I../shared ../ios/test_scanout.c -o test_scanout
@@ -34,8 +38,12 @@ clang++ -std=c++20 -O1 ../shared/test_graphics.cpp -o test_graphics
 ./test_graphics
 python3 ../ios/prepare.py
 python3 ../ios/check_metal.py
+clang++ -std=c++20 -O2 -I. ../ios/test_exposure.cpp -o test_exposure
+./test_exposure
 clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_vertices.c sdk/libs/video/rsx_vertex_compact.c sdk/libs/video/rsx_dispatch.c -o test_vertices
 ./test_vertices
+clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_planes.c sdk/libs/video/rsx_texture_layout.c -o test_planes
+./test_planes
 clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runtime/ppu ../ios/test_memory.c -o test_memory
 ./test_memory
 clang -O1 -Isdk/include -Isdk/libs/video ../ios/test_video.c -o test_video

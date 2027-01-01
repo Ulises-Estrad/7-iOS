@@ -144,23 +144,17 @@ if 'ksvList' not in (video/'cellVideoOut.h').read_text():
                     str(Path(__file__).resolve().parents[1]/'windows/runtime.patch')],
                    cwd='sdk', check=True)
 
-for header in ['SevenFifo.h', 'SevenFrameProbe.h']:
+for header in ['SevenFifo.h', 'SevenFlip.h', 'SevenPacing.h', 'SevenFrameProbe.h']:
     (video/header).write_bytes((Path(__file__).parent/header).read_bytes())
 gcm = video/'cellGcmSys.c'
-if '#include "SevenFifo.h"' not in gcm.read_text():
-    patch(gcm, 'void cellGcm_rsx_process_fifo(void)\n{', """#include "SevenFifo.h"
-void cellGcm_rsx_process_fifo(void)
-{
-    pthread_mutex_lock(&publication);""")
-    patch(gcm, '    ReleaseSRWLockExclusive(&s_gcm_fifo_lock);',
-          """    ReleaseSRWLockExclusive(&s_gcm_fifo_lock);
-    SevenDrainFinished(s_fifo_getoff);""")
-
 # Keep renderer edits reviewable as a diff against the exact SDK revision.
 def sdk_patch(name):
     patch_data=(Path(__file__).resolve().parent/name).read_bytes().replace(b'\r\n',b'\n')
     subprocess.run(['git','apply','--ignore-space-change','--whitespace=nowarn'],
                    cwd='sdk',check=True,input=patch_data)
+
+if '#include "SevenFlip.h"' not in gcm.read_text():
+    sdk_patch('flip.patch')
 
 ios=Path(__file__).resolve().parent
 for source in (ios/'SevenScanout.h',ios/'DisplayShader.inc',ios.parent/'shared/HudLayout.h',ios.parent/'shared/Display.h'):

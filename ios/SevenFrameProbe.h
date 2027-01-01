@@ -47,20 +47,27 @@ static void seven_probe(id<MTLCommandBuffer> cb, id<MTLTexture> src, unsigned fr
     }];
 }
 
-// Three rotating app-local samples per run. They are read with diagnose.py.
-// Use the final presentation buffer, never the drawable or another app.
-static unsigned sevenPreview;
-static void seven_sample_scene(unsigned carDraws,int race) {
-    static unsigned inMachine,inRace,done;
-    sevenPreview=0;
-    if (done==3) return;
-    inMachine=!race && carDraws>=8 ? inMachine+1 : 0;
-    inRace=race ? inRace+1 : 0;
-    if (!(done&1) && inMachine==32) { sevenPreview=1; done|=1; }
-    if (!(done&2) && inRace>=24) {
-        sevenPreview=inRace==24 ? 2 : 3;
-        if (sevenPreview==3) done|=2;
+#include "SevenPacing.h"
+extern int SevenVideoDisplayed(void);
+extern int SevenWorldDisplayed(void);
+extern void SevenPresented(unsigned phase,double stamp);
+static unsigned sevenPreview, sevenPhase;
+static void seven_sample_scene(unsigned carDraws, rr7_hud_range hud,unsigned count) {
+    static SevenVisits visits;
+    switch (hud.kind) {
+        case RR7_HUD_AV: sevenPhase=SEVEN_AV; break;
+        case RR7_HUD_REPLAY: sevenPhase=SEVEN_REPLAY; break;
+        case RR7_HUD_INTRO: sevenPhase=SEVEN_INTRO; break;
+        case RR7_HUD_RESULTS: sevenPhase=SEVEN_RESULTS; break;
+        case RR7_HUD_RACE:
+            sevenPhase=hud.overlay<hud.end ? SEVEN_PAUSE : SEVEN_DRIVE;
+            break;
+        default:
+            sevenPhase=carDraws>=8 ? SEVEN_MACHINE : (SevenVideoDisplayed() && count<=80) ? SEVEN_MOVIE :
+                       SevenWorldDisplayed() ? SEVEN_WORLD : SEVEN_MENU;
+            break;
     }
+    sevenPreview=seven_preview_slot(&visits,sevenPhase);
 }
 static void seven_save_preview(id<MTLCommandBuffer> cb) {
     if (!sevenPreview || !seven_preview_pso || !seven_history || !seven_height || !seven_width) return;

@@ -1,4 +1,4 @@
-#include "GraphicsLayout.hpp"
+#include "PlayerName.hpp"
 #include "Display.h"
 #include <cassert>
 #include <vector>
@@ -56,6 +56,15 @@ int main() {
     for (int k:{1,2}) {
         std::vector<uint32_t> pixels(960*540*k*k);
         UiSurface surface{(uint8_t*)pixels.data(),unsigned(960*4*k),k};
+        // Profile supplies its own title. Only first-run setup needs a heading.
+        PlayerName edit{};
+        for (bool first : {false,true}) {
+            std::fill(pixels.begin(),pixels.end(),0);
+            edit.draw(surface,first);
+            auto below=pixels.begin()+80*960*k*k;
+            assert((std::count(pixels.begin(),below,0u)!=below-pixels.begin())==first);
+            assert(std::count(below,pixels.end(),0xffffffffu)>20);
+        }
         for(page.focused=0;page.focused<=apply_row;page.focused++) {
             std::fill(pixels.begin(),pixels.end(),0);
             draw_graphics_page(surface,0,{},false,page,"2868 x 1320");

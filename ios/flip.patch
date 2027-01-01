@@ -1,0 +1,230 @@
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -70,7 +70,12 @@
+ 
+ static int  s_gcm_initialized = 0;
+ static u32  s_flip_mode   = CELL_GCM_DISPLAY_VSYNC;
+-static u32  s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
++#include <stdatomic.h>
++static atomic_uint s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
++static atomic_uint s_retired_flip_pending;
++static s32 gcm_flip_request(u32 bufferId, int in_fifo);
++extern uint64_t ppu_guest_call(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t,
++                              uint64_t, uint64_t, uint64_t, uint64_t);
+ 
+ /* Count of guest flip requests (SetFlipCommand / SetPrepareFlip). The present
+  * loop uses this as the frame boundary: presenting only when a flip arrived
+@@ -78,7 +83,7 @@
+  * a fixed 16ms clock, and a drain that catches the guest mid-frame -- e.g.
+  * while it's blocked in the FIFO-wrap recycle callback -- would show a
+  * clear+few-draws frame as a visible flicker). */
+-static volatile u32 s_flip_request_count = 0;
++static atomic_uint s_flip_request_count = 0;
+ 
+ u32 cellGcm_flip_request_count(void)
+ {
+@@ -94,7 +99,7 @@
+  * the ticker, which presents the accumulated batch BEFORE draining further --
+  * presenting on a raw flip-count change raced the drain and showed empty or
+  * mixed batches (wave: black flashes, layout flicker). */
+-static volatile int s_flip_pending = 0;
++static atomic_int s_flip_pending = 0;
+ /* A flip _cellGcmSetFlipCommand queued in the FIFO: | bufferId, bit 8 = ours. */
+ #define GCM_FLIP_MARKER 0xFEAD0100u
+ /* ponytail: fixed headroom, far above one frame's commands (Simpsons ~10 KB);
+@@ -103,9 +108,7 @@
+ 
+ int cellGcm_take_flip_pending(void)
+ {
+-    int v = s_flip_pending;
+-    s_flip_pending = 0;
+-    return v;
++    return atomic_exchange(&s_flip_pending, 0);
+ }
+ 
+ 
+@@ -437,6 +440,7 @@
+     s_user_handler = NULL;
+     s_second_v_handler = NULL;
+     s_last_flip_time = get_timestamp_ns();
++    atomic_store(&s_retired_flip_pending, 0);
+     s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
+     s_flip_mode = CELL_GCM_DISPLAY_VSYNC;
+     s_debug_level = CELL_GCM_DEBUG_LEVEL0;
+@@ -575,25 +579,14 @@
+     s_flip_mode = mode;
+ }
+ 
+-/* NID: 0xC44D8F34 */
+-void cellGcmSetWaitFlip(void)
+-{
+-    /* Block until the pending flip completes (the present thread marks it done
+-     * via cellGcmTickFlip, ~once per display refresh). This throttles the title
+-     * to vsync; without it the guest loops unthrottled and many frames batch
+-     * into a single host present -> the console text stacks/duplicates. */
+-#ifdef _WIN32
+-    __declspec(dllimport) void __stdcall Sleep(unsigned long);
+-#endif  /* elsewhere: runtime/platform/win32_compat.h */
+-    for (int i = 0; i < 64 && s_flip_status == CELL_GCM_FLIP_STATUS_WAITING; i++)
+-        Sleep(1);
+-    s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
+-}
+-
+-/* NID: 0xDF6476BD. The same wait without libgcm's command-buffer space check;
+- * this HLE writes no command, so it is the same call. GH3 makes it ~36 times
+- * a boot and got a faked CELL_OK (no wait at all) before this was registered. */
+-void cellGcmSetWaitFlipUnsafe(void) { cellGcmSetWaitFlip(); }
++static u32 s_fifo_getoff;
++static u32 gcm_io2ea(u32 io);
++#include "SevenFlip.h"
++
++/* NID: 0x983FB9AA */
++void cellGcmSetWaitFlip(void* context) { gcm_wait_flip_command(context, 1); }
++/* NID: 0xDF6476BD: identical append, without the guest capacity callback. */
++void cellGcmSetWaitFlipUnsafe(void* context) { gcm_wait_flip_command(context, 0); }
+ 
+ /* NID: 0x51C9D62B */
+ void cellGcmResetFlipStatus(void)
+@@ -700,7 +693,7 @@
+         g_ps3_guest_caller(s_vblank_handler_opd, (uint64_t)s_vblank_count,
+                            0, 0, 0, 0, 0, 0, 0);
+     }
+-    if (p & 2) {
++    if ((p & 2) && atomic_exchange_explicit(&s_retired_flip_pending, 0, memory_order_acquire)) {
+         s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
+         if (s_flip_handler_opd && g_ps3_guest_caller) {
+             ydkj_restore_handler_opd(s_flip_handler_opd, s_flip_handler_code);
+@@ -732,7 +725,8 @@
+  * the callback IS the flip interrupt -- no flip, no callback. */
+ void cellGcmTickFlip(void)
+ {
+-    if (s_flip_status == CELL_GCM_FLIP_STATUS_WAITING)
++    if (s_flip_status == CELL_GCM_FLIP_STATUS_WAITING &&
++        atomic_load_explicit(&s_retired_flip_pending, memory_order_acquire))
+         GCM_PENDING_SET(2);
+ }
+ 
+@@ -1459,11 +1453,14 @@
+         SetEvent(s_gcm_kick_ev);       /* dry: ask the present thread to walk */
+ }
+ 
++#include "SevenFifo.h"
+ void cellGcm_rsx_process_fifo(void)
+ {
++    pthread_mutex_lock(&publication);
+     AcquireSRWLockExclusive(&s_gcm_fifo_lock);
+     gcm_rsx_process_fifo_unlocked();
+     ReleaseSRWLockExclusive(&s_gcm_fifo_lock);
++    SevenDrainFinished(s_fifo_getoff);
+ }
+ 
+ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1641,6 +1638,7 @@
+                 s_current_display_buffer_id = w & 7u;
+                 s_flip_pending = 1;
+                 s_flip_request_count++;
++                atomic_store_explicit(&s_retired_flip_pending, 1, memory_order_release);
+             } else {
+                 cellGcmSetFlipCommand(w & 0xFFu);
+             }
+@@ -1701,6 +1699,10 @@
+             u32 count  = (w >> 18) & 0x7FF;
+             u32 method = w & 0x1FFCu;
+             u32 subch  = (w >> 13) & 7;
++            if (subch == 7 && method == 0x1EACu && count == 1) {
++                why = seven_retire_flip(put) ? "flip" : "incomplete-flip";
++                break;
++            }
+             /* TCONST_FIFO=1: how the title actually streams vertex constants.
+              * NV4097_SET_TRANSFORM_CONSTANT is a 32-register window; if a block
+              * arrives NON-INCREMENTING then every dword carries the same method
+@@ -2242,14 +2244,14 @@
+ 
+     /* in_fifo: the flip sits in the command stream as a GCM_FLIP_MARKER, and
+      * the drain does this half when it reaches it (see the 0xFEAD case). */
+-    if (!in_fifo) {
++    if (in_fifo != 1) {
+         s_current_display_buffer_id = bufferId;
+         s_flip_pending = 1;   /* ticker: present BEFORE the next drain */
+         s_flip_request_count++;
+     }
+-    /* Flip requested but not yet shown: a subsequent cellGcmSetWaitFlip blocks
+-     * until the present thread's cellGcmTickFlip marks it done (vsync). */
+     s_flip_status = CELL_GCM_FLIP_STATUS_WAITING;
++    if (in_fifo != 1)
++        atomic_store_explicit(&s_retired_flip_pending, 1, memory_order_release);
+     s_last_flip_time = get_timestamp_ns();
+ 
+     /* Invoke via OPD resolution, not a raw call into guest code.
+@@ -2261,7 +2263,7 @@
+      * handler against half-built state. Tokyo Jungle faults that way, in
+      * func_001F2D3C, dereferencing a singleton it has not constructed yet.
+      * GCM_FLIPCB_ONTICK=1 leaves the callback to the tick alone. */
+-    if (s_flip_handler_opd && g_ps3_guest_caller && !gcm_flipcb_on_tick_only())
++    if (in_fifo != 2 && s_flip_handler_opd && g_ps3_guest_caller && !gcm_flipcb_on_tick_only())
+         g_ps3_guest_caller(s_flip_handler_opd, 0, 0, 0, 0, 0, 0, 0, 0);  /* head 0 = primary display */
+ 
+     return CELL_OK;
+@@ -2310,8 +2312,8 @@
+  * a no-op, GetFlipStatus never cleared, and init timed out into exit(-1). */
+ s32 cellGcmSetFlip(void* context, u32 bufferId)
+ {
+-    (void)context;   /* command context — flip is immediate in HLE */
+-    return cellGcmSetFlipCommand(bufferId);
++    return gcm_prepare_flip_command((u32)(uintptr_t)context, bufferId) < 0
++        ? CELL_GCM_ERROR_FAILURE : CELL_OK;
+ }
+ 
+ /* NID: 0xD01B570F */
+@@ -2330,29 +2332,7 @@
+ /* NID: 0xA2478CA3 */
+ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+ {
+-    (void)ctx;  /* command buffer context -- not used in HLE */
+-
+-    if (bufferId >= CELL_GCM_MAX_DISPLAY_BUFFER_NUM)
+-        return CELL_GCM_ERROR_INVALID_VALUE;
+-
+-    if (!s_display_buffer_set[bufferId])
+-        return CELL_GCM_ERROR_INVALID_VALUE;
+-
+-    printf("[cellGcmSys] SetPrepareFlip(bufferId=%u)\n", bufferId);
+-
+-    s_current_display_buffer_id = bufferId;
+-    s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
+-    s_flip_request_count++;
+-    s_last_flip_time = get_timestamp_ns();
+-
+-    /* Invoke the guest flip handler via OPD resolution -- s_flip_handler holds
+-     * the raw guest OPD (e.g. 0x530D70); calling it as a host function pointer
+-     * jumps into guest code and crashes. See cellGcmSetFlipCommand for why
+-     * GCM_FLIPCB_ONTICK exists. */
+-    if (s_flip_handler_opd && g_ps3_guest_caller && !gcm_flipcb_on_tick_only())
+-        g_ps3_guest_caller(s_flip_handler_opd, 0, 0, 0, 0, 0, 0, 0, 0);
+-
+-    return CELL_OK;
++    return gcm_prepare_flip_command((u32)(uintptr_t)ctx, bufferId);
+ }
+ 
+ /* NID: 0x1BFAB6EE */
+@@ -3071,6 +3051,7 @@
+ 
+     s_gcm_initialized = 0;
+     s_flip_mode   = CELL_GCM_DISPLAY_VSYNC;
++    atomic_store(&s_retired_flip_pending, 0);
+     s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
+     s_debug_level = CELL_GCM_DEBUG_LEVEL0;
+     s_vblank_count = 0;
+--- a/libs/video/cellGcmSys.h
++++ b/libs/video/cellGcmSys.h
+@@ -229,8 +229,8 @@
+ void cellGcmSetFlipMode(u32 mode);
+ 
+ /* NID: 0xC44D8F34 */
+-void cellGcmSetWaitFlip(void);
+-void cellGcmSetWaitFlipUnsafe(void);
++void cellGcmSetWaitFlip(void* context);
++void cellGcmSetWaitFlipUnsafe(void* context);
+ u32 cellGcmGetReport(u32 type, u32 index);
+ 
+ /* NID: 0x51C9D62B */

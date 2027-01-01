@@ -61,12 +61,16 @@ The first two commands read the current or previous launch from Documents over U
 
 A nonzero Metal result means graphics initialization failed. If ticks increase with no flips, the game has not requested its first frame. If flips increase with no drawables, inspect Metal presentation. A scheduled drawable alone cannot prove that the correct image appeared. Logs are bounded and rotated on launch. Compare output and resolutionScale against source dimensions. Consecutive frame samples cover both display buffers. displayDraws counts work bound to the selected target, visibleDraws counts draws passing the visibility test, and peak and lit measure seven sampled scanlines before presentation. A nonzero sample still needs a visual check on the device.
 
-Build 11 writes up to three small game-only previews to the app's Documents directory. They are cleared on the next launch. Retrieve them before restarting. The first appears after a sustained machine preview. The next two capture consecutive race frames. Each command requires a new output file.
+Build 13 keeps up to seven small game-only previews in the app's Documents directory. Retrieve them before restarting the app. They cover the machine preview, a consecutive pair after the initial fade, full-screen video, AV Player, pause and resume. A missing file can mean that the scene was too brief or did not match the expected draw sequence. Each command needs a new output file.
 
     uv run diagnose.py --frame machine --out machine.png
     uv run diagnose.py --frame race-a --out race-a.png
     uv run diagnose.py --frame race-b --out race-b.png
+    uv run diagnose.py --frame movie --out movie.png
+    uv run diagnose.py --frame av --out av.png
+    uv run diagnose.py --frame pause --out pause.png
+    uv run diagnose.py --frame resume --out resume.png
 
 Check the entire car silhouette and both side margins. Compare the two race frames for a leftover menu, an abrupt brightness change and HUD position. The previews sample the final color buffer after the brightness check. They cannot capture screen behavior outside the renderer. The GPU log reports sampled command times and counts of withheld frames. Check the audio counters for gaps, stalls and output peaks. A device listening test is still needed.
 
-Run `python report.py Startup.log` on a saved log to compare frame times, sampled GPU time, brightness swings, withheld frames, announcer file failures and the audio counters. Each rate covers a complete 300-frame interval between log timestamps. It counts frames scheduled for presentation. Actual display pacing and speaker output need an on-device check.
+Run `python report.py Startup.log` on a saved log to compare frame times, sampled GPU time, brightness swings, withheld frames, announcer file failures and the audio counters. The scheduled rate uses complete 300-frame intervals between log timestamps. For build 13 and later, the separate screen table uses Metal presentation timestamps and groups intervals by detected scene. Each window covers up to 120 intervals. Scene changes end the previous window and start a new measurement. Windows shorter than 12 intervals are omitted unless they include a dropped or out-of-order presentation. Percentiles use 1 ms bins capped at 250 ms, and the worst time is uncapped. The screen rate includes held pictures. Check the black and white hold counters and the sampled world visibility alongside the rate. Verify smooth motion and sound on the device.

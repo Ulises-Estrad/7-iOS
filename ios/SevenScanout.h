@@ -7,6 +7,27 @@
 // The guest reuses the same addresses for different passes. The key uses the
 // guest dimensions, never the resolution the host picked for the main pass.
 enum { RR7_OTHER, RR7_DISPLAY, RR7_WORLD, RR7_REFLECTION, RR7_SMALL, RR7_BLUR };
+
+// The 720p clear uses a padded allocation. Treat the padding as part of
+// the following full-frame surface only on the two scanouts and scene RT.
+// A texture or a draw using an arbitrary offscreen allocation stays literal.
+static inline RR7Rect seven_clear_extent(unsigned offset, int display, unsigned w, unsigned h) {
+    if (display || offset==0x10000) {
+        if (w==1408 && h==768) return (RR7Rect){0,0,1280,720};
+    }
+    return (RR7Rect){0,0,w,h};
+}
+
+// Full-size display and scene targets resize in place. All fixed-size
+// depth targets keep exact dimensions even when the zeta address is reused.
+static inline unsigned seven_depth_key(unsigned pass, unsigned w, unsigned h) {
+    if (pass==RR7_DISPLAY || pass==RR7_WORLD) return pass;
+    return (w<<16) | h;
+}
+static inline int seven_fresh_depth(unsigned key,unsigned frame,unsigned last,int cleared) {
+    return !cleared || ((key==RR7_DISPLAY || key==RR7_WORLD) && last!=frame);
+}
+
 static inline unsigned seven_pass(unsigned offset, unsigned w, unsigned h, int display) {
     if (w==512 && h==512 && (display || offset==0x10000)) return RR7_REFLECTION;
     if ((offset==0x10000 || display) && w==256 && h==128) return RR7_SMALL;

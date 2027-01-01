@@ -44,7 +44,7 @@ async def live(device):
                 print(line[line.index("[RR7]"):], flush=True)
 
 
-PREVIEWS = {'machine': 1, 'race-a': 2, 'race-b': 3}
+PREVIEWS = {'machine': 1, 'race-a': 2, 'race-b': 3, 'movie': 4, 'av': 5, 'pause': 6, 'resume': 7}
 
 
 def preview_png(data):

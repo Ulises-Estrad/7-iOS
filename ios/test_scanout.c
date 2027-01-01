@@ -13,7 +13,33 @@ static RR7Sprite quad(unsigned w,unsigned h,float l,float r,float b,float t) {
            q.bounds.right==r && q.bounds.bottom==b);
     return q;
 }
+static void check_av(unsigned w,unsigned h) {
+    RR7Sprite a[5]={0};
+    a[0].vs_hash=0x11eddd41;
+    a[0].tex[0].raw=0x10000;
+    a[0].tex[0].set=1;
+    // Measured AV strip and the extrema of the scrolling text and header.
+    a[1]=quad(2048,8,-1.0024f,1.0038f,-1.0111f,-.7833f);
+    a[2]=quad(2048,2048,-.9992f,-.963f,-.8826f,-.7931f);
+    a[3]=quad(2048,2048,.9646f,1.0008f,-.8826f,-.7931f);
+    a[4]=quad(512,32,-.7837f,.8257f,.7778f,.8889f);
+    rr7_hud_range av=rr7_find_hud_range(a,5,w,h);
+    assert(av.kind==RR7_HUD_AV && av.first==1 && av.end==5);
+    RR7Rect c=rr7_view(w,h,1);
+    for (unsigned i=1;i<5;++i) {
+        RR7Viewport d={c.x,c.y,c.w,c.h};
+        float vp[]={c.x,c.y,c.w,c.h};
+        unsigned sc[]={c.x,c.y,c.w,c.h};
+        rr7_anchor_sprite(&av,i,&a[i],&d,c.x,c.y,w,h);
+        seven_snap_edges(&d,c,w,h);
+        assert(seven_reframe(vp,sc,d,w,h));
+        assert(sc[0]==(i==1 ? 0 : c.x) && sc[2]==(i==1 ? w : c.w));
+        assert(sc[3]==c.h && sc[1]==(i==4 ? 0 : h-c.h));
+        assert(vp[1]>=0 && vp[3]==c.h);
+    }
+}
 static void check_frame(unsigned w,unsigned h) {
+    check_av(w,h);
     // Measured guest bounds in the Windows Midtown Parkway draw stream.
     RR7Sprite a[7]={0};
     a[0].vs_hash=0x11eddd41;
@@ -59,6 +85,19 @@ static void check_frame(unsigned w,unsigned h) {
     assert(all.x==c.x && all.y==c.y && all.w==c.w && all.h==c.h);
 }
 int main(void) {
+    RR7Rect clear=seven_clear_extent(0x880000,1,1408,768);
+    assert(clear.w==1280 && clear.h==720);
+    assert(seven_clear_extent(0x10000,0,1408,768).w==1280);
+    assert(seven_clear_extent(0x1a00000,0,1408,768).w==1408);
+    assert(seven_clear_extent(0,1,512,512).w==512);
+    const unsigned ui=seven_depth_key(RR7_DISPLAY,2796,1290);
+    const unsigned world=seven_depth_key(RR7_WORLD,2796,1290);
+    const unsigned small=seven_depth_key(RR7_SMALL,256,128);
+    assert(world!=ui && ui!=small && world!=small);
+    assert(world==seven_depth_key(RR7_WORLD,1398,645));
+    assert(small!=seven_depth_key(RR7_OTHER,512,128));
+    assert(seven_fresh_depth(ui,20,19,1) && seven_fresh_depth(world,20,20,0));
+    assert(!seven_fresh_depth(world,20,20,1) && !seven_fresh_depth(small,20,19,1));
     SevenScan scan={0};
     assert(!seven_presentable(scan,3,1));
     seven_wrote(&scan,0,5,1);
@@ -85,6 +124,7 @@ int main(void) {
     assert(seven_pass(0x880000,1280,720,1)==RR7_DISPLAY);
     assert(seven_pass(0x880000,1280,720,0)==RR7_OTHER);
     check_frame(2796,1290);
+    check_frame(1280,590);
     check_frame(1902,1033);
     check_frame(1921,1079);
     check_frame(2048,1536);

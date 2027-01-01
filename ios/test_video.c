@@ -22,5 +22,10 @@ int main(void) {
     assert(p[56] == CELL_VIDEO_OUT_RESOLUTION_1080);
     assert(cellVideoOutGetState(0, 0, (void *)128) == 0);
     assert(p[0] == 0 && p[8] == CELL_VIDEO_OUT_RESOLUTION_720);
-    puts("PASS: display connection, guest mode offsets, refresh rates and 720p state");
+    cellVideoOut_set_resolution(1);
+    assert(cellVideoOutGetState(0, 0, (void *)128) == 0);
+    assert(p[0] == 0 && p[8] == CELL_VIDEO_OUT_RESOLUTION_1080);
+    assert(cellVideoOutGetResolution(p[8], (void *)128) == 0);
+    assert(p[0] == 7 && p[1] == 128 && p[2] == 4 && p[3] == 56);
+    puts("PASS display modes, 720p reset and 1920x1080 guest layout");
 }

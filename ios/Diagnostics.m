@@ -2,6 +2,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <os/log.h>
 #include <stdatomic.h>
+#include <pthread.h>
+#include "SevenPacing.h"
 #include <unistd.h>
 #include <fcntl.h>
 #include "Diagnostics.h"
@@ -15,7 +17,7 @@ static double began;
 static atomic_uint messages, draws, ticks;
 
 void SevenLog(const char *format, ...) {
-    if (atomic_fetch_add(&messages, 1) >= 1024) return;
+    if (atomic_fetch_add(&messages, 1) >= 4096) return;
     char buf[512];
     va_list args;
     va_start(args, format);
@@ -26,6 +28,23 @@ void SevenLog(const char *format, ...) {
 }
 
 void SevenTick(void) { atomic_fetch_add(&ticks, 1); }
+void SevenPresented(unsigned phase,double stamp) {
+    static const char *const names[SEVEN_SCENES]={
+        "menu","video","machine","av","intro","race","pause","replay","results","world"
+    };
+    static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+    static SevenPacing state;
+    SevenWindow done;
+    pthread_mutex_lock(&lock);
+    int ready=seven_presented(&state,phase,stamp,&done);
+    pthread_mutex_unlock(&lock);
+    if (ready) {
+        SevenLog("screen phase=%s intervals=%u elapsedMs=%.3f p95=%u p99=%u worst=%.2f over20=%u over40=%u dropped=%u unordered=%u",
+                 names[done.phase],done.count,done.sum,seven_percentile(&done,95),seven_percentile(&done,99),
+                 done.worst,done.late,done.slow,done.dropped,done.unordered);
+    }
+}
+
 void SevenDrawable(void) {
     static double last;
     static unsigned frames,late,slow;
@@ -58,7 +77,7 @@ int SevenInitMetal(void) {
 void SevenBeginDiagnostics(void) {
     began = CACurrentMediaTime();
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
-    for (unsigned i=1;i<=3;i++) {
+    for (unsigned i=1;i<=SEVEN_PREVIEWS;i++) {
         NSString *name = [NSString stringWithFormat:@"SevenFrame%u.rgba",i];
         unlink([dir stringByAppendingPathComponent:name].fileSystemRepresentation);
     }

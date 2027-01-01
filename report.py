@@ -6,10 +6,52 @@ from pathlib import Path
 from statistics import median
 
 
+def displayed(log):
+    """Use the compositor's presentation intervals, keeping phases separate."""
+    phases = {}
+    rows = re.findall(
+        r"screen phase=(\w+) intervals=(\d+) elapsedMs=([\d.]+) p95=(\d+) p99=(\d+) "
+        r"worst=([\d.]+) over20=(\d+) over40=(\d+) dropped=(\d+) unordered=(\d+)", log)
+    for phase, count, elapsed, p95, p99, worst, late, slow, dropped, unordered in rows:
+        stats = phases.setdefault(phase, Counter())
+        stats.update(intervals=int(count), ms=float(elapsed), late=int(late), slow=int(slow),
+                     dropped=int(dropped), unordered=int(unordered))
+        stats['worst'] = max(stats['worst'], float(worst))
+        stats['max_p95'] = max(stats['max_p95'], int(p95))
+        stats['max_p99'] = max(stats['max_p99'], int(p99))
+    return phases
+
+
+def print_displayed(log):
+    phases = displayed(log)
+    if phases:
+        print("Compositor timings by scene (includes held pictures)")
+        print("scene | intervals | FPS | >20ms | >40ms | max window p95/p99 (ms) | worst (ms) | dropped | unordered")
+        for phase, s in phases.items():
+            fps = f"{1000*s['intervals']/s['ms']:.2f}" if s['ms'] else "-"
+            def tail(p):
+                return '250+' if p == 250 else str(p)
+            print(f"{phase} | {s['intervals']} | {fps} | {s['late']} | {s['slow']} | "
+                  f"{tail(s['max_p95'])}/{tail(s['max_p99'])} | {s['worst']:.2f} | "
+                  f"{s['dropped']} | {s['unordered']}")
+    holds = re.findall(r" held=\d+ total=\d+ dark=(\d+) light=(\d+)", log)
+    if holds:
+        print("Black / white holds through last sample",
+              max(int(d) for d, _ in holds), "/", max(int(l) for _, l in holds))
+    visible = re.findall(r"worldTexture=(\d+) worldVisible=([01])\b", log)
+    if visible:
+        print("World composites with visible pixels", sum(int(v) for _, v in visible), "/", len(visible))
+    waits = re.findall(r" waitMs=([\d.]+) peakWaitMs=([\d.]+)", log)
+    if waits:
+        print("Command bank wait, median window mean / peak ms",
+              round(median(float(m) for m, _ in waits), 2), max(float(p) for _, p in waits))
+
+
 def summary(log):
     build = re.search(r"Ridge Racer 7 build (\d+)", log)
     if build:
         print("Build", build[1])
+    print_displayed(log)
     intervals = [(float(t), int(n), int(l), int(s)) for t, n, l, s in re.findall(
         r"(\d+\.\d+) +frame intervals=(\d+) over20ms=(\d+) over40ms=(\d+)", log)]
     values = {}
@@ -32,7 +74,7 @@ def summary(log):
         if race:
             print("Race HUD GPU samples, median / max ms", len(race), round(median(race), 2), max(race))
         print("Total held through last sample", max(x[2] for x in gpu))
-    for slot, label in enumerate(("machine", "race-a", "race-b"), 1):
+    for slot, label in enumerate(("machine", "race-a", "race-b", "movie", "av", "pause", "resume"), 1):
         sample = re.search(rf"game preview={slot} frame=(\d+) size=(\d+x\d+) stored=1", log)
         if sample:
             print(label, "frame", sample[1], sample[2])

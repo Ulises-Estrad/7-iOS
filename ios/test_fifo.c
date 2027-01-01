@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "SevenFifo.h"
+#include "SevenReady.h"
 
 enum { N = 128 };
 static unsigned label, link, frames;
@@ -22,6 +23,12 @@ static void *ticker(void *arg) {
 }
 
 int main(void) {
+    for (uint64_t thread=0;thread<3;++thread)
+        for (uint64_t a=0x200007fc;a<=0x20000804;a+=4)
+            for (uint64_t v=0;v<4;++v)
+                assert(seven_ready_label(thread,a,v)==(thread==1 && a==0x20000800 && v==1));
+    assert(!seven_ready_label(1,0x120000800ull,1));
+    assert(!seven_ready_label(1,0x20000800u,0x100000001ull));
     pthread_t worker;
     assert(!pthread_create(&worker, NULL, ticker, NULL));
     for (unsigned i = 0; i < N; ++i) {
