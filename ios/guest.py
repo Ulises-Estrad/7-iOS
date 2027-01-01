@@ -302,3 +302,92 @@ hook(8, 'extern "C" void SevenLog(const char*, ...);', [
             return;
         }
         }''')])
+
+# Match the Windows result dispatch. There is one reservation per type per
+# race. Failed writes release the reservation, even when the list is full.
+hook(0, '''extern "C" void SevenEnterResults();
+extern "C" int SevenBeginRecording(unsigned);''', [
+    ('void func_0003FD6C(ppu_context* ctx) {','SevenEnterResults();'),
+    ('loc_00045218:', 'if (!SevenBeginRecording(2)) goto loc_00044E7C;'),
+])
+first=Path('ppu/ppu_recomp.cpp_000.cpp')
+body=first.read_bytes().decode('latin1')
+first.write_bytes(replace_once(body,'ctx->lr = 0x0004524C;',
+    'if (!SevenBeginRecording(1)) goto loc_00044E7C;\n        ctx->lr = 0x0004524C;').encode('latin1'))
+
+# Start playback on the live AV receiver. Do not synthesize another Play
+# input, return to the disc screen or release to a different recording.
+hook(5, '''extern "C" int SevenTakeReplay();
+extern "C" void SevenReplayTransition(int);
+extern "C" void SevenReplayPlaying();''', [
+    ('void func_00288DDC(ppu_context* ctx) {', '''if (SevenTakeReplay()) {
+            ppu_context request=*ctx;
+            func_00288998(&request); DRAIN_TRAMPOLINE(&request);
+        }'''),
+    ('if (((ctx->cr >> 28) & 2)) goto loc_00289198;', 'SevenReplayTransition(0);'),
+    ('loc_00289198:', 'SevenReplayTransition(1);'),
+    ('void func_0026D140(ppu_context* ctx) {','SevenReplayPlaying();')])
+
+# The translator emitted these relative switch tables as unresolvable
+# calls. The landing pads are local to each translated entry, including
+# the two extra copies of the second switch. Preserve the guest tail.
+def av_switch(unit, table, offsets):
+    path=Path(f'ppu/ppu_recomp.cpp_{unit:03d}.cpp')
+    s=path.read_bytes().decode('latin1').replace('\r','')
+    branch='ps3_indirect_call(ctx); return;'
+    words=''.join(f'\n        /* TODO: .word 0x{x:08X} */;' for x in offsets)
+    anchor=branch+words+f'\nloc_{table+24:08X}:'
+    jumps=['switch ((uint32_t)ctx->ctr) {']
+    for delta in offsets:
+        target=table+delta
+        jumps.append(f'case 0x{target:08X}u: goto loc_{target:08X};')
+    jumps+=['default: '+branch,'}']
+    s=replace_once(s,anchor,'\n        '.join(jumps)+f'\nloc_{table+24:08X}:')
+    for delta,value in zip(offsets[1:],('4','8','0x1E','0x24','0x2A'),strict=True):
+        line=f'        ctx->gpr[4] = (int64_t)(int32_t)({value});\n        goto loc_{table+28:08X};'
+        s=replace_once(s,line,f'loc_{table+delta:08X}:\n'+line)
+    path.write_bytes(s.encode('latin1'))
+
+av_switch(5,0x28A22C,[24,84,92,100,108,116])
+for unit in (5,18,27):
+    av_switch(unit,0x28A30C,[24,220,228,236,244,252])
+
+# Match the Windows VMX compatibility path, restricted to the seven
+# on-disc AV input streams. User data never selects it based on course.
+scene_entries=['00244528','00246A80','00249DC8','0024C538','0024F138','00251514','00254D74']
+hook(5,'#include "SevenReplayMath.h"\nextern "C" void SevenLog(const char*, ...);',[
+    ('void func_0026BE84(ppu_context* ctx) {','''const uint32_t start=uint32_t(ctx->gpr[4]);
+        const auto demo=seven_replay::identify(uint32_t(ctx->lr),uint32_t(ctx->gpr[5]),
+            [start](uint32_t i) { return vm_read8(start+i); });
+        seven_replay::Import stream{demo && ctx->gpr[3]>12 ? uint32_t(ctx->gpr[3])-12 : 0u};
+        if (stream.target) SevenLog("AV disc signature=%u VMX input=%08X",demo,stream.target);'''),
+    ('void func_0026B84C(ppu_context* ctx) {','seven_replay::reset_channel(ctx->gpr[3],ctx->gpr[4]);'),
+    ('void func_0026CE6C(ppu_context* ctx) {','seven_replay::reset_input(ctx->gpr[3],ctx->gpr[4]);'),
+    *[('void func_'+addr+'(ppu_context* ctx) {',
+       'seven_replay::update_scene(ctx->gpr[3],'+('true' if addr=='0024C538' else 'false')+
+       ',[](uint32_t p){return vm_read32(p);});') for addr in scene_entries],
+])
+vmx={
+    'a[i]*c[i]+b[i]': ('seven_replay::fused(d,a,b,c,false);',8348),
+    'b[i]-a[i]*c[i]': ('seven_replay::fused(d,a,b,c,true);',945),
+    '1.0f/sqrtf(b[i])': ('for(int i=0;i<4;i++) d[i]=seven_replay::evaluate(b[i],false,(ctx->vscr&65536)!=0);',321),
+    '1.0f/b[i]': ('for(int i=0;i<4;i++) d[i]=seven_replay::evaluate(b[i],true,(ctx->vscr&65536)!=0);',49),
+}
+totals=dict.fromkeys(vmx,0)
+for path in sorted(Path('ppu').glob('ppu_recomp.cpp_*.cpp')):
+    text=path.read_bytes().decode('latin1')
+    changed=False
+    for expr,(alt,expected) in vmx.items():
+        original='for(int i=0;i<4;i++) d[i]='+expr+';'
+        count=text.count(original)
+        if count:
+            totals[expr]+=count
+            text=text.replace(original,'if (seven_replay::active()) { '+alt+' } else { '+original+' }')
+            changed=True
+    if changed:
+        if '#include "SevenReplayMath.h"' not in text:
+            text=replace_once(text,'#include "ppu_recomp.h"', '#include "ppu_recomp.h"\n#include "SevenReplayMath.h"')
+        path.write_bytes(text.encode('latin1'))
+if totals!={expr:expected for expr,(_,expected) in vmx.items()}:
+    raise ValueError(f'Unexpected VMX translation counts {totals}')
+print(f'AV input math checked at {sum(totals.values())} VMX sites')

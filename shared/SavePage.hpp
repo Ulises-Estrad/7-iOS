@@ -1,77 +1,11 @@
 #pragma once
 #include "GraphicsLayout.hpp"
-#include <filesystem>
-#include <fstream>
-#include <string>
-#include <vector>
+#include "RecordingStore.hpp"
 
 namespace rr7 {
-namespace fs=std::filesystem;
-inline const fs::path saveRoot="./gamedata/dev_hdd0/home/00000001/savedata";
-struct Recording {
-    fs::path directory;
-    std::string label;
-    fs::file_time_type time;
-    uintmax_t bytes;
-    bool operator==(const Recording&) const = default;
-};
-
-inline std::vector<Recording> recordings(bool ghost) {
-    std::vector<Recording> result;
-    const char* kind=ghost ? "GHOST" : "REPLAY";
-    for (unsigned i=0;i<100;++i) {
-        char name[40];
-        std::snprintf(name,sizeof(name),"BLJS10001%s%02u",kind,i);
-        auto dir=saveRoot/name;
-        std::error_code ec;
-        if (!fs::is_directory(fs::symlink_status(dir,ec)) ||
-            !fs::is_regular_file(fs::symlink_status(dir/kind,ec))) continue;
-        auto stamp=fs::last_write_time(dir/kind,ec);
-        if (ec) continue;
-        auto bytes=fs::file_size(dir/kind,ec);
-        if (ec || !bytes) continue;
-        std::string label=name;
-        if (fs::is_regular_file(fs::symlink_status(dir/"PARAM.SFO",ec))) {
-            std::ifstream in(dir/"PARAM.SFO");
-            for (std::string line; std::getline(in,line);) {
-                if (line.starts_with("DETAIL=") && line.size()>7) {
-                    label=line.substr(7,48);
-                    if (label.ends_with('\r')) label.pop_back();
-                    break;
-                }
-            }
-        }
-        result.push_back({dir,label,stamp,bytes});
-    }
-    return result;
-}
-
-// Retire a single flat guest save atomically before removing its contents.
-// Refuse unexpected nested directories and links.
-inline bool retire(const fs::path& dir) {
-    std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(dir,ec))) return false;
-    fs::directory_iterator it(dir,ec);
-    for (; !ec && it!=fs::directory_iterator();it.increment(ec))
-        if (!fs::is_regular_file(it->symlink_status(ec))) return false;
-    auto retired=saveRoot/(".retired-"+dir.filename().string());
-    if (ec || fs::exists(retired,ec) || ec) return false;
-    fs::rename(dir,retired,ec);
-    if (ec) return false;
-    fs::remove_all(retired,ec);
-    return !ec;
-}
-inline const auto resetMarker=saveRoot/".rr7-reset-progress";
-inline bool applyReset() {
-    std::error_code ec;
-    if (!fs::is_regular_file(fs::symlink_status(resetMarker,ec))) return true;
-    auto profile=saveRoot/"BLJS10001GAME";
-    if (fs::exists(profile,ec) && !retire(profile)) return false;
-    return !ec && fs::remove(resetMarker,ec);
-}
 struct SavePage {
     static constexpr const char* labels[]={"Save Data","Delete Data","Delete Replay Data","Delete Ghost Data"};
-    static constexpr const char* tips[]={"Save your current game data.","Reset game progress on the next launch.",
+    static constexpr const char* tips[]={"Save your current game data.","Delete game progress. Replays and ghosts are kept.",
         "Delete a saved replay.","Delete a saved ghost."};
     unsigned focus=0, row=0;
     bool list=false, ask=false, yes=false, issue=false, busy=false, reset=false;
@@ -86,19 +20,11 @@ struct SavePage {
     }
     void removeSelected() {
         if (!list) {
-            std::error_code ec;
-            fs::create_directories(saveRoot,ec);
-            if (!ec && !fs::exists(resetMarker,ec) && !ec) {
-                std::ofstream marker(resetMarker);
-                marker<<"reset\n";
-                marker.close();
-                reset=marker.good();
-            }
-            status=reset ? "Progress will reset on the next launch." : "Unable to schedule reset.";
+            reset=deleteProgress();
+            status=reset ? "Data deleted. Relaunch to start fresh." : "Could not delete game data.";
             return;
         }
-        auto current=recordings(focus==3);
-        bool ok=row<current.size() && current[row]==files[row] && retire(files[row].directory);
+        bool ok=row<files.size() && deleteRecording(files[row],focus==3);
         reload();
         status=ok ? "Deleted." : "Could not delete. Check the selection.";
     }
@@ -123,7 +49,7 @@ struct SavePage {
         } else if (pressed&confirm) {
             if (list || focus==1) { ask=true; yes=false; }
             else if (focus>=2) {row=0;reload();}
-            else if (reset) status="Progress reset is pending.";
+            else if (reset) status="Data deleted. Relaunch to start fresh.";
             else {issue=busy=true; status="Saving...";}
         }
         return false;
@@ -137,7 +63,7 @@ struct SavePage {
         if (ask) {
             char prompt[108];
             if (list) std::snprintf(prompt,sizeof(prompt),"Delete %s %02u?",focus==3?"ghost":"replay",row+1);
-            else std::snprintf(prompt,sizeof(prompt),"Reset game progress on next launch?");
+            else std::snprintf(prompt,sizeof(prompt),"Delete game data? Replays and ghosts will be kept.");
             ui.text(155,119,prompt,.87f,white);
         }
         for (unsigned i=0;i<count;++i) {
@@ -150,6 +76,13 @@ struct SavePage {
             ui.text(180,y,title,list?.70f:(on?1.f:.80f),on?gold:white,.93f);
         }
         if (status) ui.text(160,top+int(count)*30+55,status,.78f,white);
+        else if (list && !ask && row<files.size() && !files[row].details.empty()) {
+            char detail[132];
+            std::snprintf(detail,sizeof(detail),"%s %02u    %s    %s",focus==3?"Ghost":"Replay",row+1,
+                          files[row].label.c_str(),files[row].details.c_str());
+            float scale=std::min(.68f,32.f/float(std::strlen(detail)));
+            ui.text(170,top+int(count)*30+54,detail,scale,white);
+        }
     }
 };
 }

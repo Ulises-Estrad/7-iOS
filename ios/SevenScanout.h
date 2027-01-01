@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include "HudLayout.h"
 #include "Display.h"
 
@@ -100,6 +101,65 @@ static inline int seven_reframe(float vp[4], unsigned sc[4], RR7Viewport v,unsig
     sc[0]=x0; sc[1]=y0; sc[2]=x1-x0; sc[3]=y1-y0;
     vp[0]=v.TopLeftX; vp[1]=v.TopLeftY; vp[2]=v.Width; vp[3]=v.Height;
     return 1;
+}
+
+// A single period of the AV instructions is already split at the two 16:9
+// boundaries. Continue exactly that period through the extra screen area.
+// Emit only the copies intersecting the screen, in the same triangle list.
+// Texture coordinates (including split letters), colors and height stay intact.
+static inline unsigned seven_marquee(uint8_t *out, unsigned capacity,
+        const uint8_t *vb,unsigned stride,unsigned n,const uint32_t *ib,
+        unsigned period,unsigned screen) {
+    if (!vb || !period || screen<=period || stride<16 || stride>capacity/18 ||
+        (!ib && n!=6)) return 0;
+    const float scale=(float)period/screen;
+    const float center=((int)(2*((screen-period)/2)+period)-(int)screen)/(float)screen;
+    float x[6],lo=2.f,hi=-2.f;
+    for (unsigned j=0;j<6;j++) {
+        unsigned v=ib ? ib[j] : j;
+        if (v>=n) return 0;
+        memcpy(&x[j],vb+(size_t)v*stride,sizeof(float));
+        if (!isfinite(x[j])) return 0;
+        x[j]=x[j]*scale+center;
+        lo=fminf(lo,x[j]); hi=fmaxf(hi,x[j]);
+    }
+    unsigned count=0;
+    for (int tile=-1;tile<=1;tile++) {
+        float shift=tile*2.f*scale;
+        if (hi+shift<=-1.f || lo+shift>=1.f) continue;
+        for (unsigned j=0;j<6;j++) {
+            uint8_t *dst=out+stride*count++;
+            float pos=x[j]+shift;
+            memcpy(dst,vb+(size_t)(ib ? ib[j] : j)*stride,stride);
+            memcpy(dst,&pos,sizeof(pos));
+        }
+    }
+    return count;
+}
+
+// Both command banks use this one oversized triangle to resolve the
+// finished race + bloom. The guest's dynamic vertex area is reused on
+// the following flip. Keep this pass independent of the source bank.
+// The vertex shader still applies the guest UV transform (constant 467).
+static inline int seven_camera_triangle(unsigned vs, unsigned fp, unsigned mask,
+                                        unsigned stride, unsigned count, int indexed,
+                                        int display, unsigned tex, unsigned tw, unsigned th) {
+    return display && vs==0x11eddd41u && fp==0x043e3e81u &&
+           mask==0x101u && stride==32 && count==3 && !indexed && rr7_world(tex,tw,th);
+}
+static const float seven_screen_vertices[3][8]={
+    { 3,-1,0,1, 2, 1,0,1},
+    {-1,-1,0,1, 0, 1,0,1},
+    {-1, 3,0,1, 0,-1,0,1}
+};
+
+// Use one projection for geometry and its depth-independent shadows. The
+// aspect comes from the output, even when the scaled target rounds to odd pixels.
+static inline void seven_world_projection(float xf[8], RR7Display d, unsigned w, unsigned h) {
+    if (!d.width || !d.height || !w || !h) return;
+    float ratio=((float)w*d.height)/((float)h*d.width);
+    if (ratio<1.f) xf[0]*=ratio;
+    else xf[1]/=ratio;
 }
 
 static inline void seven_snap_edges(RR7Viewport *vp, RR7Rect canvas,unsigned w,unsigned h) {

@@ -85,7 +85,7 @@
      if (slot == g.n_surfaces) g.n_surfaces++;
      { static u32 logs = 0; if (logs++ < 16)
          fprintf(stderr, "[rsx engine] surface %u:0x%08X %ux%u fmt %d%s\n",
-@@ -570,7 +584,34 @@
+@@ -570,7 +584,40 @@
   * vtable path's target_for binds by. Resolution stops at the first member
   * that cannot be created, as that path stops at the first gap. Returns how
   * many were resolved, or 0. */
@@ -117,11 +117,17 @@
 +    return 0;
 +}
 +
++static RR7Display seven_frame_display(void) {
++    static u32 frame;
++    static RR7Display d;
++    if (frame!=g.frames || !d.width) { frame=g.frames; d=SevenDisplay(); }
++    return d;
++}
 +static u32 eng_current_target_set(u32 slots[RSX_BE_MAX_COLOR_TARGETS], int clear)
  {
      rsx_dsp_surface sf;
      rsx_dsp_get_surface(&g.rsx, &sf);
-@@ -578,8 +619,32 @@
+@@ -578,8 +625,30 @@
       * A, and the MRT selectors add B, C and D on top of it. */
      const u32 sel = (sf.color_target == CELL_GCM_SURFACE_TARGET_1) ? 1u : 0u;
      const rsx_be_format fmt = eng_surface_format(sf.color_format);
@@ -134,9 +140,7 @@
 +    int display=rr7_scanout(sf.color_location[sel],sf.color_offset[sel],sf.clip_w,sf.clip_h);
 +    if (display || (!seven_menu() && rr7_world(sf.color_offset[sel],sf.clip_w,sf.clip_h))) {
 +        // Latch once per frame, including all color and depth clears.
-+        static u32 frame;
-+        static RR7Display d;
-+        if (frame!=g.frames || !d.width) { frame=g.frames; d=SevenDisplay(); }
++        RR7Display d=seven_frame_display();
 +        RR7Rect dim=rr7_target(d,sf.color_offset[sel],sf.clip_w,sf.clip_h,display);
 +        u32 w=dim.w,h=dim.h;
 +        if (d.width && d.height && w<=ENG_MAX_SURFACE_DIM && h<=ENG_MAX_SURFACE_DIM) {
@@ -155,7 +159,7 @@
      if (first == ENG_INVALID) return 0;
      slots[0] = first;
      u32 n = 1;
-@@ -592,7 +657,7 @@
+@@ -592,7 +661,7 @@
          if (sf.color_target < mrt_from[i]) break;
          const u32 slot = eng_surface_get(sf.color_location[i + 1],
                                           sf.color_offset[i + 1],
@@ -164,7 +168,7 @@
          if (slot == ENG_INVALID) break;
          /* A set naming one buffer twice would attach the same target twice,
           * which no host API allows. */
-@@ -607,32 +672,30 @@
+@@ -607,32 +676,30 @@
  static u32 eng_current_surface(void)
  {
      u32 slots[RSX_BE_MAX_COLOR_TARGETS];
@@ -210,7 +214,7 @@
              break;
          }
      }
-@@ -643,10 +706,13 @@
+@@ -643,10 +710,13 @@
  
      const u32 handle = g.be->depth_target_create(g.be->user, want_w, want_h);
      if (!handle)
@@ -225,7 +229,7 @@
      z->location = location; z->offset = offset;
      z->w = want_w; z->h = want_h;
      z->handle = handle;
-@@ -658,6 +724,15 @@
+@@ -658,6 +728,15 @@
      return slot;
  }
  
@@ -241,7 +245,7 @@
  /* A depth target read back as a texture, but only once the pass has executed
   * a depth-WRITING draw: a write-enable bit alone does not prove the pass
   * produced a usable depth map, and a clear-only zeta falls through to guest
-@@ -670,6 +745,7 @@
+@@ -670,6 +749,7 @@
      if (!g.be->depth_snapshot) return 0;
      const u32 tex = g.be->depth_snapshot(g.be->user, z->handle, z->w, z->h);
      if (!tex) return 0;
@@ -249,7 +253,7 @@
      z->snapshot = tex;
      z->snapshot_valid = 1;
      return tex;
-@@ -718,7 +794,21 @@
+@@ -718,7 +798,21 @@
      if (!src) { *readable = 0; return 0; }
      u64 hash = 1469598103934665603ull;
      u32 i = 0;
@@ -272,7 +276,7 @@
          u64 word;
          memcpy(&word, src + i, sizeof(word));
          hash ^= word;
-@@ -790,23 +880,29 @@
+@@ -790,23 +884,29 @@
      const u32 span = eng_texture_span(fmt, w, h, levels, pitch, cube);
      if (!span) return 0;
  
@@ -307,7 +311,7 @@
                      e->handle = fresh;
                      e->content_hash = hash;
                  }
-@@ -831,7 +927,7 @@
+@@ -831,7 +931,7 @@
      eng_texture e;
      memset(&e, 0, sizeof(e));
      e.location = location; e.offset = offset; e.format = fmt;
@@ -316,7 +320,7 @@
      e.remap = remap; e.cubemap = (u32)(cube != 0);
      e.last_hash_frame = g.frames;
      e.last_use_serial = ++g.texture_use_serial;
-@@ -840,7 +936,7 @@
+@@ -840,7 +940,7 @@
      e.handle = eng_texture_upload(location, offset, fmt, w, h, levels, pitch,
                                    cube, remap);
      if (e.handle && evicted) g.be->texture_release(g.be->user, evicted);
@@ -325,12 +329,22 @@
      return e.handle;
  }
  
-@@ -1021,12 +1117,14 @@
+@@ -941,7 +1041,9 @@
+     u32 mask = 0xFFFFu;
+     const u8* uc = NULL;
+     u32 instrs = 0;
++    seven_shader_id=0;
+     if (eng_guest_programs(&uc, &instrs, NULL, NULL)) {
++        seven_shader_id=seven_shader(uc,instrs*16u);
+         rsx_vp_input_analysis analysis = { 0xFFFFu, 0 };
+         if (rsx_vp_analyze_inputs(uc, instrs * 16u, &analysis) == (int)instrs &&
+             analysis.exact && analysis.input_mask)
+@@ -1021,12 +1123,14 @@
      const int fixed = !eng_guest_programs(&vp_uc, &vp_instrs, &fp_uc, &fp_size);
  
      const u32 fp_ctrl  = rsx_dsp_shader_control(&g.rsx);
 -    const u32 cube_mask = eng_cube_mask();
-+    seven_shader_id=fixed ? 0 : seven_shader(vp_uc,vp_instrs*16u);
++    if (fixed) seven_shader_id=0;
      const u32 vtex_mask = eng_vtex_mask();
  
 -    memset(&g.fp_constants, 0, sizeof g.fp_constants);
@@ -342,7 +356,7 @@
  
      /* Identity: the vertex program's own bytes, the fragment program's
       * STRUCTURE (its inline constants are hoisted into the buffered block, so
-@@ -1071,7 +1169,7 @@
+@@ -1071,7 +1175,7 @@
          vi = rsx_vp_decompile_compact_ex(vp_uc, vp_instrs * 16u, vtex_mask,
                                           layout->mask, s_vs_hlsl,
                                           sizeof s_vs_hlsl);
@@ -351,7 +365,7 @@
                                            s_ps_hlsl, sizeof s_ps_hlsl, &nconst);
          if (fi > 0 && nconst != g.fp_constants.count) fi = -1;
          if (fi > 0 && rs->alpha_test_enable &&
-@@ -1216,6 +1314,7 @@
+@@ -1216,6 +1320,7 @@
          dc.fetch_ok = 0;
          return;
      }
@@ -359,7 +373,7 @@
      for (u32 i = 0; i < dc.n_refs; i++) {
          u8* dst = layout->stride ? dc.verts + (u64)i * layout->stride : NULL;
          if (!rsx_vertex_fetch_one(&dc.fetch_plan, &dc.refs[i], dst)) {
-@@ -1285,6 +1384,7 @@
+@@ -1285,6 +1390,7 @@
  {
      u32 mask = 0;
      for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
@@ -367,7 +381,7 @@
          rsx_dsp_texture t;
          rsx_dsp_get_texture(&g.rsx, u, &t);
          if (!t.enabled) continue;
-@@ -1292,10 +1392,20 @@
+@@ -1292,10 +1398,20 @@
          eng_decode_sampler(t.filter, t.wrap, t.control0, &samplers[u]);
  
          int sampled = -1;
@@ -392,7 +406,7 @@
              /* Not one this draw writes: reading a target a pass is writing
               * is undefined on every API, and an MRT set writes more than
               * one of them. */
-@@ -1317,7 +1427,8 @@
+@@ -1317,7 +1433,8 @@
          if (base_fmt == RSX_TEX_FMT_DEPTH24_D8) {
              for (u32 i = 0; i < g.n_zdepths; i++)
                  if (g.zdepths[i].location == t.location &&
@@ -402,7 +416,7 @@
                      const u32 snap = eng_zdepth_snapshot(i);
                      if (snap) textures[u] = snap;
                      break;
-@@ -1391,9 +1502,10 @@
+@@ -1391,9 +1508,10 @@
  
      rsx_be_render_state rs;
      rsx_draw_engine_decode_render_state(&g.rsx, &rs);
@@ -414,12 +428,33 @@
      if (!n_targets) return;
      const u32 target = targets[0];
  
-@@ -1402,7 +1514,17 @@
+@@ -1402,7 +1520,38 @@
      rsx_dsp_get_surface(&g.rsx, &sf);
      rsx_dsp_get_viewport(&g.rsx, &vp);
      const u32 zslot = eng_zdepth_get(sf.zeta_location, sf.zeta_offset,
 -                                     sf.clip_w, sf.clip_h);
 +                                     &g.surfaces[targets[0]]);
++
++    int composite=0;
++    if (seven_shader_id==0x11eddd41u && topology==RSX_TOPOLOGY_TRIANGLES) {
++        rsx_dsp_texture world;
++        rsx_dsp_get_texture(&g.rsx,0,&world);
++        composite=seven_camera_triangle(seven_shader_id,rsx_dsp_reg(&g.rsx,0x08e4),
++            layout.mask,layout.stride,n_draw,indexed,
++            rr7_scanout(g.surfaces[target].location,g.surfaces[target].offset,sf.clip_w,sf.clip_h),
++            world.offset,world.width,world.height);
++        if (composite) {
++            static unsigned sampled;
++            if (sampled++<6 || !(sampled%300) || sampled%300==1) {
++                extern void SevenLog(const char*, ...);
++                SevenLog("composite=%u target=%08X verticesDiffer=%d cull=%u depth=%u vp=%u,%u,%ux%u",
++                    sampled,g.surfaces[target].offset,
++                    memcmp(dc.verts,seven_screen_vertices,sizeof(seven_screen_vertices))!=0,
++                    rs.cull_enable,rs.depth_test,vp.x,vp.y,vp.w,vp.h);
++            }
++            rs.cull_enable=rs.depth_test=rs.depth_write=0;
++        }
++    }
 +
 +    /* A guest program pair that will not translate has no fallback: the draw
 +     * is dropped, as the reference engine drops it. Substituting the built-in
@@ -433,7 +468,7 @@
  
      /* Textures before any pipeline or target binding: a cache refresh can
       * replace a resource, and the backend is free to submit while doing it. */
-@@ -1419,16 +1541,6 @@
+@@ -1419,16 +1568,6 @@
      const u32 vtex_mask = sink_bind_vertex_textures(eng_vtex_mask(), vtextures,
                                                      vsamplers);
  
@@ -450,7 +485,7 @@
      if (indexed) {
          if (!dc_reserve_indices(n_draw)) return;
          rsx_draw_engine_write_topology_indices(
-@@ -1442,22 +1554,46 @@
+@@ -1442,22 +1581,42 @@
       * host's clip space (rsx_live_draw.c:6143-6156). */
      const float W = sf.clip_w ? (float)sf.clip_w : (float)g.width;
      const float H = sf.clip_h ? (float)sf.clip_h : (float)g.height;
@@ -462,6 +497,7 @@
 -        xf[4] = (vp.translate[0] - W * 0.5f) / (W * 0.5f);
 -        xf[5] = -((vp.translate[1] - H * 0.5f) / (H * 0.5f));
 -        xf[6] = vp.translate[2];
+-    }
 +    const int scanout = rr7_scanout(g.surfaces[target].location,g.surfaces[target].offset,W,H);
 +    rsx_dsp_texture first_tex;
 +    rsx_dsp_get_texture(&g.rsx,0,&first_tex);
@@ -489,12 +525,8 @@
 +        xf[2]=vp.scale[2];
 +        xf[6]=vp.translate[2];
 +    }
-+    if (!seven_menu() && rs.depth_test && prim!=RSX_PRIMITIVE_QUADS &&
-+        rr7_world(g.surfaces[target].offset,W,H)) {
-+        const float aspect=(float)g.surfaces[target].w/g.surfaces[target].h;
-+        if (aspect>16.f/9.f) xf[0]*=(16.f/9.f)/aspect;
-+        else xf[1]*=aspect/(16.f/9.f);
-     }
++    if (!seven_menu() && rr7_world(g.surfaces[target].offset,W,H))
++        seven_world_projection(xf,seven_frame_display(),(unsigned)W,(unsigned)H);
      memcpy(g.vp_cb, g.rsx.constants, RSX_DSP_NUM_CONSTANTS * 16u);
      memcpy(g.vp_cb + RSX_DSP_NUM_CONSTANTS * 16u, xf, sizeof xf);
  
@@ -507,7 +539,7 @@
      if (g.fp_cb_cap < fp_bytes) {
          u8* n = (u8*)realloc(g.fp_cb, fp_bytes);
          if (!n) return;
-@@ -1469,16 +1605,36 @@
+@@ -1469,16 +1628,36 @@
          memcpy(g.fp_cb, g.fp_constants.values, g.fp_constants.count * 16u);
      { float* alpha = (float*)(g.fp_cb + nslots * 16u);
        alpha[0] = rsx_fp_alpha_ref(rs.alpha_ref_raw, rs.alpha_ref_format);
@@ -549,7 +581,7 @@
          g.zdepths[zslot].had_write = 0;
      }
  
-@@ -1490,35 +1646,20 @@
+@@ -1490,36 +1669,22 @@
      g.be->bind_ps_constants(g.be->user, g.fp_cb, fp_bytes);
      g.be->bind_textures(g.be->user, textures, samplers, tex_mask);
      g.be->bind_vertex_textures(g.be->user, vtextures, vsamplers, vtex_mask);
@@ -579,7 +611,7 @@
 -    }
 +    // Do not apply stale per-tile scissors from the previous subpass. These
 +    // clip through the preview car. Follow the same viewport as D3D12.
-+    const RR7Rect raster=seven_raster(view,(unsigned)W,(unsigned)H,
++    const RR7Rect raster=composite ? view : seven_raster(view,(unsigned)W,(unsigned)H,
 +                                      (RR7Rect){vp.x,vp.y,vp.w,vp.h});
 +    if (!raster.w || !raster.h) return;
 +    g.be->set_viewport(g.be->user,raster.x,raster.y,raster.w,raster.h);
@@ -589,12 +621,15 @@
                            rsx_dsp_reg(&g.rsx, M_STENCIL_FUNC_REF) & 0xFFu);
  
      const u32 uploaded = indexed ? dc.n_verts : n_draw;
+-    g.be->draw(g.be->user, topology, dc.verts, uploaded, layout.stride,
 +    if (scanout) seven_wrote(&seven_scan,target,g.surfaces[target].handle,camera);
 +    SevenNextSprite(&sprite);
-     g.be->draw(g.be->user, topology, dc.verts, uploaded, layout.stride,
++    const u8 *vertices=composite ? (const u8*)seven_screen_vertices : dc.verts;
++    g.be->draw(g.be->user, topology, vertices, uploaded, layout.stride,
                 indexed ? g.indices : NULL, indexed ? n_draw : 0);
      /* Counted only when the draw ran the guest's OWN programs, which is what
-@@ -1535,7 +1676,7 @@
+      * the test hook means: a draw through the built-in pair is a draw, not
+@@ -1535,7 +1700,7 @@
      (void)user; (void)r;
      if (!g.ready) return;
      u32 targets[RSX_BE_MAX_COLOR_TARGETS];
@@ -603,7 +638,7 @@
      if (!n_targets) return;
  
      if (mask & (RSX_CLEAR_COLOR_R | RSX_CLEAR_COLOR_G |
-@@ -1557,7 +1698,7 @@
+@@ -1557,7 +1722,7 @@
          rsx_dsp_surface sf;
          rsx_dsp_get_surface(&g.rsx, &sf);
          const u32 zslot = eng_zdepth_get(sf.zeta_location, sf.zeta_offset,
@@ -612,7 +647,7 @@
          if (zslot == ENG_INVALID) return;
          u32 flags = 0;
          if (mask & RSX_CLEAR_DEPTH)   flags |= RSX_BE_CLEAR_DEPTH;
-@@ -1569,8 +1710,9 @@
+@@ -1569,8 +1734,9 @@
          g.be->clear_depth_stencil(g.be->user, g.zdepths[zslot].handle, flags,
                                    zs ? (float)(zs >> 8) / 16777215.0f : 1.0f,
                                    (u8)(zs & 0xFFu));
@@ -623,7 +658,7 @@
              /* A clear invalidates the older published depth image; the next
               * texture consumer resolves the newly written pass exactly once. */
              g.zdepths[zslot].had_write = 0;
-@@ -1579,27 +1721,23 @@
+@@ -1579,27 +1745,23 @@
      }
  }
  
@@ -665,7 +700,7 @@
      if (getenv("PS3RECOMP_METAL_FRAME_DUMP") && g.frames % 120 == 0) {
          u32 current = eng_current_surface();
          fprintf(stderr, "[rsx capture] frame=%u buffer=%u selected=%u current=%u draws=%u surfaces=%u\n",
-@@ -1609,8 +1747,14 @@
+@@ -1609,8 +1771,14 @@
                      i, g.surfaces[i].location, g.surfaces[i].offset,
                      g.surfaces[i].w, g.surfaces[i].h, g.surfaces[i].handle);
      }
@@ -680,7 +715,7 @@
      g.frames++;
      g.last_guest_draws = g.guest_draws;
      g.guest_draws = 0;
-@@ -1692,8 +1836,10 @@
+@@ -1692,8 +1860,10 @@
          if (g.pipelines[i].handle) g.be->pipeline_release(g.be->user, g.pipelines[i].handle);
      for (u32 i = 0; i < g.n_surfaces; i++)
          if (g.surfaces[i].handle) g.be->color_target_release(g.be->user, g.surfaces[i].handle);
@@ -692,7 +727,7 @@
      if (g.ready && g.be->shutdown) g.be->shutdown(g.be->user);
  
      rsx_draw_engine_set_guest_memory(NULL, NULL);
-@@ -1730,6 +1876,10 @@
+@@ -1730,6 +1900,10 @@
      d->width = width;
      d->height = height;
      d->valid = width && height;
@@ -732,6 +767,15 @@
      if (s_depth && create_depth() != 0)
          fprintf(stderr, "[RSX metal] depth/stencil resize to %ux%u failed; "
                          "the old buffer stays bound\n", w, h);
+@@ -2098,7 +2100,7 @@
+     u32 depth;
+     u32 pipeline;
+     MTLPrimitiveType topology;
+-    u32 vb_off, stride, vertex_count;
++    u32 vb_off, stride, vertex_count, marquee_period;
+     u32 ib_off, index_count;
+     u32 vs_cb_off, vs_cb_bytes;
+     u32 ps_cb_off, ps_cb_bytes;
 @@ -2122,9 +2124,18 @@
  
  static u8* s_eng_stage;
@@ -921,7 +965,7 @@
          id<MTLTexture> t = eng_obj(r->tex[u]);
          [enc setFragmentTexture:(t ? t : s_null_tex) atIndex:(NSUInteger)u];
          [enc setFragmentSamplerState:(r->samp[u] >= 0 ? s_eng_samp[r->samp[u]].samp
-@@ -2793,6 +2842,7 @@
+@@ -2793,11 +2842,23 @@
                               atIndex:(NSUInteger)u];
      }
      for (u32 u = 0; u < RSX_BE_MAX_VERTEX_TEXTURES; u++) {
@@ -929,7 +973,23 @@
          id<MTLTexture> t = eng_obj(r->vtex[u]);
          [enc setVertexTexture:(t ? t : s_null_tex) atIndex:MTL_VTEX_INDEX(u)];
          [enc setVertexSamplerState:(r->vsamp[u] >= 0 ? s_eng_samp[r->vsamp[u]].samp
-@@ -2826,8 +2876,56 @@
+                                                      : s_default_sampler)
+                            atIndex:MTL_VSAMP_INDEX(u)];
++    }
++    if (r->marquee_period) {
++        uint8_t vb[4096];
++        const uint8_t *src=(const uint8_t *)stage.contents;
++        unsigned count=seven_marquee(vb,sizeof(vb),src+r->vb_off,r->stride,r->vertex_count,
++            r->index_count ? (const uint32_t *)(src+r->ib_off) : NULL,r->marquee_period,(unsigned)r->vp[2]);
++        if (count) {
++            [enc setVertexBytes:vb length:r->stride*count atIndex:MTL_VB_INDEX];
++            [enc drawPrimitives:r->topology vertexStart:0 vertexCount:count];
++            return;
++        }
+     }
+     /* An indexed draw is really indexed here: the index buffer is what keeps a
+      * strip's shared vertices from being fetched and uploaded per triangle.
+@@ -2826,8 +2887,61 @@
   * clears immediately ahead of it folded into its load actions. A clear whose
   * targets the following draw does not share becomes a pass of its own, which
   * is what keeps a mid-frame clear ordered against the draws around it. */
@@ -961,6 +1021,11 @@
 +        rr7_anchor_sprite(&hud,i,&seven_sprites[i],&vp,(float)canvas.x,(float)canvas.y,w,h);
 +        seven_snap_edges(&vp,canvas,w,h);
 +        if (!seven_reframe(r->vp,r->sc,vp,w,h)) r->pipeline=0;
++        else if (hud.kind==RR7_HUD_AV && canvas.w<w && rr7_av_glyph(&seven_sprites[i]) &&
++                 r->topology==MTLPrimitiveTypeTriangle && (r->index_count ? r->index_count : r->vertex_count)==6) {
++            r->marquee_period=canvas.w;
++            r->sc[0]=0; r->sc[2]=w;
++        }
 +    }
 +}
 +
@@ -988,7 +1053,7 @@
      u32 i = 0;
      while (i < s_eng_rec_count) {
          if (s_eng_rec[i].kind == ENG_REC_DEPTH_RESOLVE) {
-@@ -2860,9 +2958,16 @@
+@@ -2860,9 +2974,16 @@
          u32 cd = 0, ds_flags = 0;
          float cdepth = 1.0f;
          u8 cstencil = 0;
@@ -1005,7 +1070,7 @@
              if (r->kind == ENG_REC_CLEAR_COLOR) {
                  u32 k = 0;
                  while (k < n_cc && cc_surf[k] != r->rt[0]) k++;
-@@ -2875,8 +2980,8 @@
+@@ -2875,8 +2996,8 @@
                  if (have_clear_ds && r->depth != cd) break;
                  cd = r->depth;
                  ds_flags |= r->clear_flags;
@@ -1016,7 +1081,7 @@
                  have_clear_ds = 1;
              }
              i++;
-@@ -2938,25 +3043,39 @@
+@@ -2938,25 +3059,39 @@
                  rp.colorAttachments[k].clearColor =
                      MTLClearColorMake(cc_rgba[cleared][0], cc_rgba[cleared][1],
                                        cc_rgba[cleared][2], cc_rgba[cleared][3]);
@@ -1059,7 +1124,7 @@
          if (!attach) {
              rp.renderTargetWidth  = [zbuf width];
              rp.renderTargetHeight = [zbuf height];
-@@ -2972,24 +3091,64 @@
+@@ -2972,24 +3107,64 @@
                     eng_record_targets_are(&s_eng_rec[i], rt, nrt)) i++;
              continue;
          }
@@ -1127,7 +1192,7 @@
      if (!s_eng_blit_pso || s_eng_blit_pso_fmt != [dst pixelFormat]) {
          MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
          pd.vertexFunction   = [s_eng_helper_lib newFunctionWithName:@"eng_fullscreen_vs"];
-@@ -3000,7 +3159,7 @@
+@@ -3000,7 +3175,7 @@
          if (!s_eng_blit_pso) {
              fprintf(stderr, "[rsx engine/metal] present pipeline failed: %s\n",
                      [[err localizedDescription] UTF8String]);
@@ -1136,7 +1201,7 @@
          }
          s_eng_blit_pso_fmt = [dst pixelFormat];
      }
-@@ -3009,24 +3168,23 @@
+@@ -3009,24 +3184,23 @@
      rp.colorAttachments[0].loadAction  = MTLLoadActionDontCare;
      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
      id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
@@ -1170,7 +1235,7 @@
  static void eng_encode_and_commit(id<MTLTexture> present_dst)
  {
      @autoreleasepool {
-@@ -3039,26 +3197,59 @@
+@@ -3039,26 +3213,59 @@
                  dst = s_offscreen;
              } else {
                  drawable = [s_layer nextDrawable];
@@ -1243,7 +1308,7 @@
                  dispatch_semaphore_signal(sem);
              }];
              [cb commit];
-@@ -3190,8 +3381,14 @@
+@@ -3190,8 +3397,14 @@
  
          int rc;
  #if TARGET_OS_IPHONE
@@ -1260,7 +1325,7 @@
  #else
          rc = s_headless ? create_offscreen() : create_window(title);
  #endif
-@@ -3342,7 +3539,11 @@
+@@ -3342,7 +3555,11 @@
      /* Under the draw engine the frame belongs to it: a host that drives the
       * flip itself (the harness, the boot smoke title) calls here, and a title
       * whose FIFO carries 0xE944 presents through the engine's own sink. */
@@ -1273,7 +1338,7 @@
      /* Block only when MTL_MAX_INFLIGHT frames are already queued. */
      if (!s_headless) dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_FOREVER);
      @autoreleasepool {
-@@ -3421,7 +3622,7 @@
+@@ -3421,7 +3638,7 @@
          }
          if (enc) [enc endEncoding];
  

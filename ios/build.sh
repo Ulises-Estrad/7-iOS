@@ -20,6 +20,8 @@ if [ ! -f media/lib/libavcodec.a ]; then
 fi
 clang -O2 -pthread ../ios/test_semaphore.c -o test_semaphore
 ./test_semaphore
+clang -O2 ../ios/test_thread.c -o test_thread
+./test_thread
 clang -O2 -pthread ../ios/test_fifo.c -o test_fifo
 ./test_fifo
 clang -O2 ../ios/test_flip.c -o test_flip
@@ -32,6 +34,8 @@ clang -O2 -I../shared ../ios/test_scanout.c -o test_scanout
 ./test_scanout
 clang -O2 ../ios/test_disc.c -o test_disc
 ./test_disc
+clang++ -std=c++20 -O2 -ffp-contract=off ../ios/test_replay_math.cpp -o test_replay_math
+./test_replay_math
 clang -O2 -Isdk/include -Isdk/runtime/spu ../ios/test_spu.c -o test_spu
 ./test_spu
 clang++ -std=c++20 -O1 ../shared/test_graphics.cpp -o test_graphics
@@ -50,13 +54,17 @@ clang -O1 -Isdk/include -Isdk/libs/video ../ios/test_video.c -o test_video
 ./test_video
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I. -fobjc-arc -fsyntax-only ../ios/Controller.m ../ios/Diagnostics.m
 python3 ../ios/guest.py
-clang++ -std=c++20 -O1 -Isdk/include -Isdk/runtime/ppu -Isdk/runtime/platform -Ippu ../shared/test_guest_menu.cpp -o test_guest_menu
+clang -O1 -Isdk/include -Isdk/libs/system -Isdk/runtime/ppu -Isdk/runtime/platform -c ../ios/test_storage.c -o test_storage.o
+clang++ -std=c++20 -O1 -DSEVEN_TEST_STORAGE -Isdk/include -Isdk/runtime/ppu -Isdk/runtime/platform -Ippu ../shared/test_guest_menu.cpp test_storage.o -o test_guest_menu
 ./test_guest_menu
 cmake -S ../ios -B device -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
 cmake --build device --target Seven -j 4 -- -k
 mkdir -p Payload
 cp -R device/Seven.app Payload/
 app=Payload/Seven.app
+xcrun --sdk iphoneos ibtool --compile "$app/LaunchScreen.storyboardc" ../ios/LaunchScreen.storyboard \
+    --minimum-deployment-target 16.0 --target-device iphone
+test -s "$app/LaunchScreen.storyboardc/Info.plist"
 plutil -lint "$app/Info.plist"
 python3 - "$app/Info.plist" <<'PY'
 import plistlib, sys

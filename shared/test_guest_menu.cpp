@@ -14,6 +14,7 @@ extern "C" {
 uint32_t ppu_vm_size=movie+0x40000;
 uint8_t* vm_base;
 PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
+void SevenLog(const char*, ...) {}
 void SevenStoreGraphics(unsigned value) { stored=value; }
 int SevenStoreName(const char *value) { return PlayerName::valid(value); }
 uint16_t vm_read16(uint64_t a) {uint16_t v; memcpy(&v,vm_base+a,2); return __builtin_bswap16(v);}
@@ -38,6 +39,9 @@ void func_001BF42C(ppu_context* c) {
     SevenSaveResult(1);
 }
 void func_001AAF28(ppu_context* c) {sound=c->gpr[3];}
+#ifdef SEVEN_TEST_STORAGE
+extern "C" int seven_test_io(int kind,int read,int byte,int failure);
+#endif
 int main() {
 #ifdef _WIN32
     vm_base=(uint8_t*)VirtualAlloc(nullptr,ppu_vm_size,MEM_RESERVE,PAGE_NOACCESS);
@@ -160,6 +164,9 @@ int main() {
     assert(firstName && SevenGraphicsDraw(&ctx)); tap(cancel);
     assert(!nameBack); tap(up); tap(right); tap(confirm);
     assert(!firstName && !SevenGraphicsDraw(&ctx) && !SevenGraphicsRevision());
+#ifdef SEVEN_TEST_STORAGE
+#include "../ios/test_storage.inc"
+#endif
     puts("PASS: sidebar visibility, early Circle, name persistence, invitation glyphs and first-run handoff");
     puts("PASS: manual save dispatch, results and cancellation");
     puts("PASS: guest page, help keys, sound, held Confirm, Apply, persistence and Back");

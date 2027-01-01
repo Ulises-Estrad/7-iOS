@@ -25,6 +25,10 @@ static inline int rr7_sprite_bounds_read(const RR7Sprite *dr, rr7_sprite_bounds 
     return dr->vs_hash==0x150e1d1cu && rr7_quad_bounds(dr,box);
 }
 
+static inline int rr7_av_glyph(const RR7Sprite *s) {
+    return !s->rt_off && s->quad && s->vs_hash==0x150e1d1cu &&
+           s->tex[0].w==2048 && s->tex[0].h==2048 && s->bounds.top<-.65f;
+}
 static inline int rr7_screen_fade(const RR7Sprite *dr)
 {
     /* Race transitions use a different vertex program from menu sprites.
@@ -199,9 +203,10 @@ static inline void rr7_anchor_sprite(const rr7_hud_range *range,unsigned draw,co
         viewport->TopLeftY+=cy>0 ? -pad_y : pad_y;
     } else if (range->kind==RR7_HUD_AV) {
         if (cy<-.65f) {
-            /* The controls occupy one scrolling guest ribbon. Only the
-               background extends to the edges. Keep the same fitted glyph
-               scale and bottom margin as the header and the gradient. */
+            // The renderer repeats the edge glyphs at their authored scale.
+            if (rr7_av_glyph(dr) && width_px>viewport->Width) {
+                viewport->TopLeftX=0; viewport->Width=(float)width_px;
+            }
             viewport->TopLeftY+=pad_y;
         } else if (cy>.55f) {
             viewport->TopLeftY-=pad_y;  /* song banner is top-center */

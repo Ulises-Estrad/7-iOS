@@ -36,6 +36,12 @@ int main() {
     assert(frame(0,1));
     assert(state.total==124 && state.lightHolds==2);
     state={};
+    for (int i=0; i<240; ++i) {
+        if (i%60==0) assert(frame(0,1));
+        assert(!frame(1,0,1));
+    }
+    assert(state.accepted==0 && !state.initialized);
+    assert(frame(.23f));
     assert(!frame(1,0,1));
     assert(frame(1,0,1));
     assert(state.accepted==1);

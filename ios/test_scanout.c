@@ -33,12 +33,32 @@ static void check_av(unsigned w,unsigned h) {
         rr7_anchor_sprite(&av,i,&a[i],&d,c.x,c.y,w,h);
         seven_snap_edges(&d,c,w,h);
         assert(seven_reframe(vp,sc,d,w,h));
-        assert(sc[0]==(i==1 ? 0 : c.x) && sc[2]==(i==1 ? w : c.w));
+        assert(sc[0]==(i!=4 ? 0 : c.x) && sc[2]==(i!=4 ? w : c.w));
         assert(sc[3]==c.h && sc[1]==(i==4 ? 0 : h-c.h));
         assert(vp[1]>=0 && vp[3]==c.h);
     }
 }
+static void check_tiles(unsigned w,unsigned h) {
+    RR7Rect c=rr7_view(w,h,1);
+    float view[8]={1,1,1,1,0,0,0,0};
+    seven_world_projection(view,(RR7Display){w,h,67},1280,720);
+    assert(fabsf(view[0]*w/view[1]/h-16.f/9)<.0001f && view[2]==1);
+    if (c.w==w) return;
+    float pts[][5]={{-.9992f,0,0,1,7},{-.963f,0,0,1,8},{-.9992f,1,0,1,9},{-.963f,1,0,1,10}};
+    float out[18][5]={0};
+    uint32_t order[]={0,1,2,2,1,3};
+    for (int side=0;side<=1;side++) {
+        unsigned count=seven_marquee((uint8_t*)out,sizeof(out),(const uint8_t*)pts,sizeof pts[0],4,order,c.w,w);
+        assert(count==12);
+        assert(fabsf((out[1][0]-out[0][0])*w-.0362f*c.w)<.001f);
+        assert(fabsf((out[6][0]-out[0][0])*w-2.f*c.w)<.001f);
+        for (unsigned i=0;i<count;i++) assert(out[i][4]==pts[order[i%6]][4]);
+        for (int i=0;i<4;i++) pts[i][0]+=1.9638f;
+    }
+    assert(!seven_marquee((uint8_t*)out,sizeof(out),(const uint8_t*)pts,sizeof pts[0],3,order,c.w,w));
+}
 static void check_frame(unsigned w,unsigned h) {
+    check_tiles(w,h);
     check_av(w,h);
     // Measured guest bounds in the Windows Midtown Parkway draw stream.
     RR7Sprite a[7]={0};
@@ -84,7 +104,31 @@ static void check_frame(unsigned w,unsigned h) {
     all=seven_raster(c,1280,720,(RR7Rect){0,0,1920,1080});
     assert(all.x==c.x && all.y==c.y && all.w==c.w && all.h==c.h);
 }
+static void check_composite(void) {
+    const unsigned vs=0x11eddd41, fp=0x043e3e81;
+    assert(seven_camera_triangle(vs,fp,257,32,3,0,1,65536,1920,1080));
+    assert(seven_camera_triangle(vs,fp,257,32,3,0,1,65536,1280,720));
+    assert(!seven_camera_triangle(vs,fp,257,32,3,0,1,65536,512,512));
+    assert(!seven_camera_triangle(vs,fp,257,32,3,0,0,65536,1280,720));
+    assert(!seven_camera_triangle(vs,fp,257,32,3,1,1,65536,1280,720));
+    assert(!seven_camera_triangle(vs,fp,257,32,6,0,1,65536,1280,720));
+    assert(!seven_camera_triangle(vs,fp+1,257,32,3,0,1,65536,1280,720));
+    for (int i=0;i<3;++i) {
+        const float *p=seven_screen_vertices[i];
+        assert(p[3]==1 && p[4]==(1+p[0])/2 && p[5]==(1-p[1])/2);
+    }
+    for (int x=0;x<=1;++x) for (int y=0;y<=1;++y) {
+        float u=x*.5f, v=(1-y)*.5f;
+        assert(1-u-v>=0.f);
+        for (int axis=0;axis<2;++axis) {
+            float pos=seven_screen_vertices[0][axis]*u+seven_screen_vertices[1][axis]*(1-u-v)+
+                      seven_screen_vertices[2][axis]*v;
+            assert(pos==(axis ? 1-2*y : 2*x-1));
+        }
+    }
+}
 int main(void) {
+    check_composite();
     RR7Rect clear=seven_clear_extent(0x880000,1,1408,768);
     assert(clear.w==1280 && clear.h==720);
     assert(seven_clear_extent(0x10000,0,1408,768).w==1280);
@@ -125,6 +169,7 @@ int main(void) {
     assert(seven_pass(0x880000,1280,720,0)==RR7_OTHER);
     check_frame(2796,1290);
     check_frame(1280,590);
+    check_frame(2796,1290);
     check_frame(1902,1033);
     check_frame(1921,1079);
     check_frame(2048,1536);

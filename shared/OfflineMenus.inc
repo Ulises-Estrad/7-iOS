@@ -236,6 +236,106 @@ void compact_side_bar(uint32_t resource)
     replace_word(resource, 0x14a4, 434, 229);
 }
 
+void check_av_replay_before_play(uint32_t resource)
+{
+    // Two stock timeline frames initialize the same course-ID array. Share
+    // the second initializer and use the spare instructions for Play.
+    if (std::memcmp(vm_base+resource+0x2a24,vm_base+resource+0x2a88,0x64) ||
+        vm_read32(resource+0x7c3c)!=0x2e) return;
+    vm_write32(resource+0x2a24,0x2f);
+    vm_write32(resource+0x2a28,0x2a88-0x2a2c);
+    constexpr uint32_t args[] = {
+        0x2e,8,0,0x1ae,0x19,   // aSubCursor
+        0x2e,8,7,2,0x49,       // the selected course row
+        0x2e,8,7,6,0x44,       // Replay Data opens the picker before a transition
+        0x32,0x7eb4-0x2a70,    // leave the menu open for the selection or empty notice
+        0x2e,8,7,1,            // stock Play argument
+        0x2f,0x7c44-0x2a88
+    };
+    static_assert(sizeof(args)==0x5c);
+    for (unsigned i=0;i<std::size(args);++i) vm_write32(resource+0x2a2c+4*i,args[i]);
+    // The integer hook skips zero. Mark this stock Decide operand and restore
+    // its original sound argument before the guest consumes it.
+    replace_word(resource,0x7ec0,0,9);
+    vm_write32(resource+0x7c3c,0x2f);
+    vm_write32(resource+0x7c40,0x2a2cu-0x7c44u);
+    vm_write32(resource+0x7c44,0x2e);
+    vm_write32(resource+0x7c48,16); // original register and member operands follow
+}
+
+void remap_time_attack_result_actions(uint32_t resource, std::initializer_list<uint32_t> copies)
+{
+    // Each timeline copy checks the cursor for finished, unfinished and nitro runs.
+    for (uint32_t first_ranking : copies) {
+        for (uint32_t variant : {0u, 0x74u, 0xe8u}) {
+            const auto ranking = first_ranking + variant;
+            replace_word(resource, ranking, 5, 0xffffffffu);
+            replace_word(resource, ranking + 0x9cc, 6, 5);
+        }
+    }
+}
+
+// The result movies repeat their Accept handler on several timeline frames.
+// Keep the stock return-mode setup, then take the same action as confirming
+// Save Replay Data. The sub-menu's Delete command is never entered.
+void save_recordings_from_results(uint32_t resource, std::initializer_list<uint32_t> entries)
+{
+    for (uint32_t replay : entries) {
+        for (unsigned kind : {0u,1u}) {
+            const uint32_t entry = replay + (kind ? 0x2c4 : 0);
+            const uint32_t reset = entry + 0xc0;
+            const uint32_t save = entry + (kind ? 0x25b8 : 0x2668);
+            if (vm_read32(resource+entry)!=0x2e || vm_read32(resource+reset+12)!=0xffffffffu ||
+                vm_read32(resource+save+4)!=8 || vm_read32(resource+reset+0x50)!=0x2e) continue;
+            auto jump=[&](uint32_t from,uint32_t to) {
+                vm_write32(resource+from,0x2f);
+                vm_write32(resource+from+4,to-from-8);
+            };
+            jump(entry,reset);
+            jump(reset+0x50,save);
+            // Keep the current results movie onscreen while the guest writes the recording.
+            if (vm_read32(resource+save+0x5c)==0x2e && vm_read32(resource+save+0x8c)==0x2e)
+                jump(save+0x5c,save+0x8c);
+        }
+    }
+}
+
+void compact_time_attack_results(uint32_t resource)
+{
+    if (vm_read32(resource+0x54) != 0xa2c00 || vm_read32(resource+0x58) != 0x80a) return;
+    if (vm_read32(resource+0x71b30) == 0x47) {
+        // Each of the three GTA modes now uses the existing five-row initializer.
+        // RSGP's two six-row variants still fall through to their own initializer.
+        for (uint32_t branch : {0x71b30u, 0x71b68u, 0x71ba0u}) {
+            vm_write32(resource+branch, 0x32);
+            vm_write32(resource+branch+4, 8);
+            vm_write32(resource+branch+8, 0x2f);
+            vm_write32(resource+branch+12, 0x71ae4u - (branch+16));
+        }
+    }
+    remap_time_attack_result_actions(resource, {0x546c, 0x1ae50, 0x30054, 0x4a8f8, 0x5fc2c, 0x776dc});
+
+    // The menu has distinct frames for finished, unfinished and nitro runs.
+    // Reuse the stock five-row border and move Menu into the fifth slot.
+    struct Frame { uint32_t border, row_five, row_six, cursor_six; };
+    constexpr Frame frames[] = {
+        {0x9f0cc, 0x9f128, 0x9f13c, 0x9f19c},
+        {0x9f23c, 0x9f28c, 0x9f2a0, 0x9f300},
+        {0x9f3a0, 0x9f3f4, 0x9f408, 0x9f468},
+    };
+    for (const Frame& frame : frames) {
+        replace_word(resource, frame.border, 0x118, 0x125);
+        replace_word(resource, frame.row_five, 0x11c, 0x110);
+        replace_word(resource, frame.row_six, 0x7b2, 0x48);
+        replace_word(resource, frame.cursor_six, 0x7b4, 0x48);
+    }
+    // Hide the leaderboard's title, timestamp, entries and separator.
+    for (unsigned i : {0x48,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x60,0x61,0x6c,0x6d})
+        set_y(resource, i, -2000);
+    set_y(resource, 0x49, -40); // The local player's name below the race total.
+}
+
+
 constexpr unsigned offline_main_modes[] = {1, 3, 4, 6, 9};
 constexpr uint32_t main_title_read[] = {
     0x189c, 0x1a04, 0x1b78, 0x1ce0, 0x1e54,
@@ -454,6 +554,17 @@ void rr7_single_player_swg(ppu_context* ctx)
                 replace_word(resource, 0x908c, 99, stock_decals);
                 replace_word(resource, 0x9134, 90, stock_decals-rows_shown);
             }
+            if (i==16) check_av_replay_before_play(resource);
+            if (i == result_menu) {
+                compact_time_attack_results(resource);
+                save_recordings_from_results(resource,{0x5048,0x1aa2c,0x2fc30,0x4a4d4,0x5f808,0x772b8});
+            }
+            if (i == result_popup)
+                save_recordings_from_results(resource,{0x763c,0x1d500,0x34c58,0x4a8dc,0x5ffe8,
+                    0x757f0,0x8b1b4,0xa0718,0xb61f4,0xcba54});
+            if (i == result_popup)
+                remap_time_attack_result_actions(resource, {0x7a60, 0x1d924, 0x3507c, 0x4ad00, 0x6040c,
+                                                            0x75c14, 0x8b5d8, 0xa0b3c, 0xb6618, 0xcbe78});
             if (i == controller_menu) open_controller_presets(resource);
             if (i == 15) {
                 // Only the first Stats page. Use matching label/value transforms
@@ -533,6 +644,15 @@ void rr7_single_player_push(ppu_context* ctx)
         if (!menu.resource || offset < asset.bytecode_begin || offset >= asset.bytecode_end) continue;
         if (!i) {
             ctx->gpr[3] = change_main_operand(menu, offset, value);
+        } else if (i==16 && offset==0x2a60 && value==6) {
+            avPlayProbe=true;
+        } else if (i==16 && offset==0x2a7c && value==1) {
+            avPlayProbe=false;
+            std::lock_guard lock(guard);
+            noReplay=false;
+        } else if (i==16 && offset==0x7ec0 && value==9) {
+            ctx->gpr[3]=0;
+            if (avPlayProbe) { avPlayProbe=false; openReplayPicker(); }
         } else if (i==options_sequence && value==1 && (offset==0xd124 || offset==0xd19c || offset==0xd214)) {
             std::lock_guard lock(guard);
             editorEntered=millis();

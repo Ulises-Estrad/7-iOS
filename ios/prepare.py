@@ -40,6 +40,12 @@ patch(pad, '    pad_poll_sdl2();', """    extern void SevenPollPads(PadHostState
 # Install the POSIX implementation in the pinned SDK build tree.
 sem = Path('sdk/runtime/syscalls/sys_semaphore.c')
 threads = 'sdk/runtime/syscalls/sys_ppu_thread.c'
+sem.with_name('SevenThread.h').write_bytes((Path(__file__).parent/'SevenThread.h').read_bytes())
+if 'seven_guest_stack_size(' not in Path(threads).read_text():
+    patch(threads, 'int64_t sys_ppu_thread_create(ppu_context* ctx)',
+          '#include "SevenThread.h"\nint64_t sys_ppu_thread_create(ppu_context* ctx)')
+    patch(threads, '    /* Allocate guest stack */',
+          '    stack_size = seven_guest_stack_size(entry, stack_size);\n    /* Allocate guest stack */')
 sem.with_name('SevenSemaphore.h').write_bytes((Path(__file__).parent/'SevenSemaphore.h').read_bytes())
 if 'seven_thread_priority(' not in Path(threads).read_text():
     with open(threads, 'a') as out:
@@ -197,26 +203,8 @@ audio.with_name('SevenAudio.h').write_bytes((ios/'SevenAudio.h').read_bytes())
 if '#include "SevenAudio.h"' not in audio.read_text():
     sdk_patch('audio.patch')
 
-# A guest callback may finish without writing any data. Only acknowledge a
-# manual save after a successful nonempty profile file write and completion.
-savedata=Path('sdk/libs/system/cellSaveData.c')
-if 'SevenSaveResult' not in savedata.read_text():
-    src=savedata.read_text()
-    start=src.index('static s32 savedata_execute(')
-    end=src.index('\n}',start)
-    body=src[start:end].replace('    char save_path[1024];','    int written=0;\n    char save_path[1024];')
-    body=body.replace('            exc_size = (u32)exc;', '''            if (exc>0 && (fileSet.fileOperation==CELL_SAVEDATA_FILEOP_WRITE ||
-                          fileSet.fileOperation==CELL_SAVEDATA_FILEOP_WRITE_NOTRUNC) &&
-                (fileSet.fileType==CELL_SAVEDATA_FILETYPE_SECUREFILE ||
-                 fileSet.fileType==CELL_SAVEDATA_FILETYPE_NORMALFILE)) written=1;
-            exc_size = (u32)exc;''')
-    assert 'written=1' in body and body.count('return CELL_OK;')==1
-    body=body.replace('return CELL_OK;', '''if (is_save && written && !strcmp(dirName,"BLJS10001GAME")) {
-        extern void SevenSaveResult(int);
-        SevenSaveResult(1);
-    }
-    return CELL_OK;''')
-    savedata.write_text(src[:start]+body+src[end:])
+from storage import install_storage
+install_storage(Path("sdk/libs/system/cellSaveData.c"))
 
 # A reserving worker must leave the coherence list before Darwin unmaps its stack.
 coh=Path('sdk/runtime/spu/spu_coherency.c')
