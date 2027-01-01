@@ -46,7 +46,7 @@ Options > Save uses the same menu transition and guest save command as the measu
 
 The port uses the Windows Graphics fields, font and layout in `shared/`. Open Options > Graphics. Resolution Scale defaults to 100% and changes in 1% steps between 25% and 200%. Apply commits changes. Reset Defaults stages the original settings until Apply. Back discards unapplied changes. On a fixed display, Window Mode reads Borderless and Output Size reports the screen pixels. The scaler applies to the full-size world color target at 0x10000. The menu display and HUD use the physical output resolution. Shadow and reflection targets retain their own dimensions.
 
-The offline main menu, controller presets and direct Arcade and Time Attack navigation use the Windows guest script changes. Run `python windows/check_shared.py <path-to-Work/analysis>` with the measured build sources to check the extracted code. The build also tests simulated guest input and rendering math. These checks do not test the physical display, Metal shader output or the full menu flow. The custom Windows profile editor, results replay and ghost saving, AV Player picker, results actions and audio optimizations still need separate integration and hardware testing.
+The offline main menu, controller presets and direct Arcade and Time Attack navigation use the Windows guest script changes. Run `python windows/check_shared.py <path-to-Work/analysis>` with the measured build sources to check the extracted code. The build also tests simulated guest input and rendering math. These checks do not test the physical display, Metal shader output or the full menu flow. Build 11 adds the name keyboard under Options > Player Profile > Edit Player Name, text for the Net Disc 2 and AV Player help strips, screen-edge HUD placement and revised audio buffering. The case of the announcer filename now matches the disc. Machine Select, audio quality, race frame times and the replay and ghost workflows need device testing.
 
 ### Read diagnostics over USB
 
@@ -59,3 +59,13 @@ Connect one unlocked iPhone and trust the PC in Apple Devices. Launch the app. R
 The first two commands read the current or previous launch from Documents over USB file sharing. The third listens for live RR7 messages for 90 seconds. Start the listener before launching the game. If iOS filters live messages, read the saved log. Use --wait 120 to wait for the connection or --out filename.log to save a new local copy. Do not post logs without reviewing them.
 
 A nonzero Metal result means graphics initialization failed. If ticks increase with no flips, the game has not requested its first frame. If flips increase with no drawables, inspect Metal presentation. A scheduled drawable alone cannot prove that the correct image appeared. Logs are bounded and rotated on launch. Compare output and resolutionScale against source dimensions. Consecutive frame samples cover both display buffers. displayDraws counts work bound to the selected target, visibleDraws counts draws passing the visibility test, and peak and lit measure seven sampled scanlines before presentation. A nonzero sample still needs a visual check on the device.
+
+Build 11 writes up to three small game-only previews to the app's Documents directory. They are cleared on the next launch. Retrieve them before restarting. The first appears after a sustained machine preview. The next two capture consecutive race frames. Each command requires a new output file.
+
+    uv run diagnose.py --frame machine --out machine.png
+    uv run diagnose.py --frame race-a --out race-a.png
+    uv run diagnose.py --frame race-b --out race-b.png
+
+Check the entire car silhouette and both side margins. Compare the two race frames for a leftover menu, an abrupt brightness change and HUD position. The previews sample the final color buffer after the brightness check. They cannot capture screen behavior outside the renderer. The GPU log reports sampled command times and counts of withheld frames. Check the audio counters for gaps, stalls and output peaks. A device listening test is still needed.
+
+Run `python report.py Startup.log` on a saved log to compare frame times, sampled GPU time, brightness swings, withheld frames, announcer file failures and the audio counters. Each rate covers a complete 300-frame interval between log timestamps. It counts frames scheduled for presentation. Actual display pacing and speaker output need an on-device check.
