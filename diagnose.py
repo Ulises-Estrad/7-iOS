@@ -97,6 +97,17 @@ async def main(args):
             raise SystemExit("Unlock the phone and trust this PC in Apple Devices.")
         bundle, app = await find_app(device, args.bundle)
         print(f"Ridge Racer 7 build {app.get('CFBundleVersion')} on iOS {device.product_version}", flush=True)
+        if args.backup:
+            from phone_saves import save_copy
+            async with await HouseArrestService.create(device, bundle, documents_only=True) as files:
+                try:
+                    slots, count = await save_copy(files, args.out)
+                except FileExistsError:
+                    raise SystemExit("That backup already exists. Choose a new ZIP filename.")
+                except ValueError as exc:
+                    raise SystemExit(str(exc))
+            print(f"Verified {slots} game save slots ({count} files) in {args.out}")
+            return
         if args.access:
             for key in ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace", "UISupportsDocumentBrowser"):
                 print(f"{key} = {app.get(key, 'not reported')}")
@@ -125,18 +136,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", help="Resigned bundle ID if multiple copies are installed")
     parser.add_argument("--wait", type=int, default=0, help="Seconds to wait for USB")
-    parser.add_argument("--out", type=Path, help="New local file for a log or PNG preview")
+    parser.add_argument("--out", type=Path, help="New local file for a log, PNG preview or save ZIP")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--backup", action="store_true", help="Copy only progress, replays and ghosts to a new local ZIP")
     mode.add_argument("--access", action="store_true", help="Check installed sharing flags and USB access")
     mode.add_argument("--previous", action="store_true", help="Read the previous launch")
     mode.add_argument("--live", type=int, metavar="SECONDS", help="Stream only [RR7] milestones")
     mode.add_argument("--frame", choices=PREVIEWS, help="Read a local game preview as PNG")
     args = parser.parse_args()
+    if args.backup and (not args.out or args.out.suffix.lower() != ".zip"):
+        parser.error("--backup requires --out with a new ZIP filename")
     if args.frame and not args.out:
         parser.error("--frame requires --out")
     if (args.live or args.access) and args.out:
         parser.error("--out requires a saved log or preview")
     try:
-        asyncio.run(asyncio.wait_for(main(args), timeout=30 + args.wait + (args.live or 0)))
+        asyncio.run(asyncio.wait_for(main(args), timeout=(300 if args.backup else 30) + args.wait + (args.live or 0)))
     except (PyMobileDevice3Exception, OSError, TimeoutError) as exc:
         raise SystemExit(f"USB read failed ({type(exc).__name__}). Check the phone is unlocked and trusted.")
