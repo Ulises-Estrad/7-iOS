@@ -2,7 +2,6 @@
 
 // Sample seven scanlines from the source of the display blit. Keep only
 // aggregate brightness in Startup.log. Diagnostic previews are separate.
-extern void SevenLog(const char *, ...);
 static unsigned sevenFrames;
 static unsigned seven_sample_frame(void) {
     unsigned n = ++sevenFrames;

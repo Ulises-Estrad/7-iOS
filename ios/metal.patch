@@ -1188,7 +1188,7 @@
  void rsx_draw_engine_flush(void)
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
-@@ -47,6 +47,10 @@
+@@ -47,6 +47,11 @@
   * so it cannot grow into the real pipeline.
   */
  #import <Metal/Metal.h>
@@ -1196,10 +1196,11 @@
 +#include "SevenLights.h"
 +#include "SevenMesh.h"
 +extern void SevenDrawable(void);
++extern void SevenLog(const char *, ...);
  #import <QuartzCore/CAMetalLayer.h>
  #if !TARGET_OS_IPHONE
  #  import <AppKit/AppKit.h>
-@@ -71,7 +75,7 @@
+@@ -71,7 +76,7 @@
  static CAMetalLayer*       s_layer;      /* windowed only   */
  static id<MTLTexture>      s_offscreen;  /* headless only   */
  static id<MTLTexture>      s_depth;      /* depth + stencil, both surfaces  */
@@ -1208,7 +1209,7 @@
  static int                 s_headless;
  static int                 s_closed;
  static int                 s_ready;
-@@ -360,7 +364,7 @@
+@@ -360,7 +365,7 @@
      u32 w = state->surface_clip_w, h = state->surface_clip_h;
      if (!w || !h || (w == s_width && h == s_height)) return;
      s_width = w; s_height = h;
@@ -1217,7 +1218,7 @@
      if (s_depth && create_depth() != 0)
          fprintf(stderr, "[RSX metal] depth/stencil resize to %ux%u failed; "
                          "the old buffer stays bound\n", w, h);
-@@ -863,7 +867,8 @@
+@@ -863,7 +868,8 @@
      if (s_fp_consts.count)
          memcpy(fp, s_fp_consts.values, s_fp_consts.count * 16u);
      float* alpha = (float*)(fp + nslots * 16u);
@@ -1227,7 +1228,7 @@
      alpha[1] = alpha[2] = alpha[3] = 0.0f;
 
      d->vs_idx = vs; d->fs_idx = fs;
-@@ -2060,6 +2065,7 @@
+@@ -2060,6 +2066,7 @@
  static u32 s_eng_obj_free[ENG_MAX_OBJECTS];
  static u32 s_eng_obj_free_count;
  static u8 s_eng_obj_retired[ENG_MAX_OBJECTS];
@@ -1235,7 +1236,7 @@
 
  typedef struct {
      id<MTLRenderPipelineState> pso;
-@@ -2086,7 +2092,7 @@
+@@ -2086,7 +2093,7 @@
  static u32 s_eng_view_count;
 
  typedef enum {
@@ -1244,7 +1245,7 @@
  } EngRecKind;
 
  typedef struct {
-@@ -2098,7 +2104,7 @@
+@@ -2098,7 +2105,7 @@
      u32 depth;
      u32 pipeline;
      MTLPrimitiveType topology;
@@ -1253,7 +1254,7 @@
      u32 ib_off, index_count;
      u32 vs_cb_off, vs_cb_bytes;
      u32 ps_cb_off, ps_cb_bytes;
-@@ -2112,7 +2118,7 @@
+@@ -2112,7 +2119,7 @@
      float clear_rgba[4];
      u32   clear_flags;
      float clear_depth;
@@ -1262,7 +1263,7 @@
      u32   resolve_dst;          /* ENG_REC_DEPTH_RESOLVE target texture */
  } EngRecord;
 
-@@ -2122,9 +2128,39 @@
+@@ -2122,9 +2129,39 @@
  
  static u8* s_eng_stage;
  static u32 s_eng_stage_used, s_eng_stage_cap;
@@ -1302,7 +1303,7 @@
  
  /* The blit and depth-resolve helpers, and their sampler. */
  static id<MTLLibrary>             s_eng_helper_lib;
-@@ -2143,11 +2179,7 @@
+@@ -2143,11 +2180,7 @@
  "    o.uv = float2(p.x, 1.0 - p.y);\n"
  "    return o;\n"
  "}\n"
@@ -1315,7 +1316,7 @@
  "fragment float eng_depth_fs(BOut i [[stage_in]],\n"
  "                            depth2d<float> src [[texture(0)]],\n"
  "                            sampler s [[sampler(0)]]) {\n"
-@@ -2173,14 +2205,36 @@
+@@ -2173,14 +2206,36 @@
      return (handle && handle <= s_eng_obj_count) ? s_eng_obj[handle - 1] : nil;
  }
 
@@ -1354,7 +1355,7 @@
          s_eng_obj_retired[i] = 0;
          s_eng_obj[i] = nil;
          s_eng_obj_free[s_eng_obj_free_count++] = i;
-@@ -2193,6 +2247,7 @@
+@@ -2193,6 +2248,7 @@
      if (!handle || handle > s_eng_obj_count || !s_eng_obj[handle - 1] ||
          s_eng_obj_retired[handle - 1]) return;
      s_eng_obj_retired[handle - 1] = 1;
@@ -1362,7 +1363,7 @@
      /* Any view cut from this object stops being valid with it. */
      for (u32 i = 0; i < s_eng_view_count; i++)
          if (s_eng_view[i].surface == handle) {
-@@ -2228,6 +2283,7 @@
+@@ -2228,6 +2284,7 @@
  
  static int eng_stage_reserve(u32 bytes, u32* out_off)
  {
@@ -1370,7 +1371,7 @@
      const u32 start = (s_eng_stage_used + ENG_ALIGN - 1u) & ~(ENG_ALIGN - 1u);
      if ((u64)start + bytes > ENG_STAGE_MAX) {
          /* Submit and wait rather than drop the rest of the frame; everything
-@@ -2235,13 +2291,26 @@
+@@ -2235,13 +2292,26 @@
          eng_encode_and_commit(nil);
          return eng_stage_reserve(bytes, out_off);
      }
@@ -1402,7 +1403,7 @@
      }
      *out_off = start;
      s_eng_stage_used = start + bytes;
-@@ -2269,6 +2338,25 @@
+@@ -2269,6 +2339,25 @@
                  [[err localizedDescription] UTF8String]);
          return -1;
      }
@@ -1428,7 +1429,7 @@
      MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
      sd.minFilter = MTLSamplerMinMagFilterNearest;
      sd.magFilter = MTLSamplerMinMagFilterNearest;
-@@ -2288,12 +2376,18 @@
+@@ -2288,12 +2377,18 @@
      }
      for (u32 i = 0; i < s_eng_func_count; i++) s_eng_func[i].fn = nil;
      for (u32 i = 0; i < s_eng_samp_count; i++) s_eng_samp[i].samp = nil;
@@ -1449,7 +1450,7 @@
      s_eng_helper_lib = nil;
      s_eng_blit_pso = nil;
      s_eng_depth_pso = nil;
-@@ -2613,7 +2707,9 @@
+@@ -2613,7 +2708,9 @@
  
  static int eng_sampler_slot(const rsx_be_sampler_desc* d)
  {
@@ -1460,7 +1461,7 @@
                    | ((u64)d->mip_linear << 2) | ((u64)d->mip_present << 3)
                    | ((u64)d->wrap_s << 4) | ((u64)d->wrap_t << 8)
                    | ((u64)d->wrap_r << 12)
-@@ -2627,11 +2723,13 @@
+@@ -2627,11 +2724,13 @@
                                   : MTLSamplerMinMagFilterNearest;
      sd.magFilter = d->mag_linear ? MTLSamplerMinMagFilterLinear
                                   : MTLSamplerMinMagFilterNearest;
@@ -1476,7 +1477,7 @@
      sd.sAddressMode = gcm_wrap_to_metal(d->wrap_s);
      sd.tAddressMode = gcm_wrap_to_metal(d->wrap_t);
      sd.rAddressMode = gcm_wrap_to_metal(d->wrap_r);
-@@ -2661,6 +2759,10 @@
+@@ -2661,6 +2760,10 @@
  static void eng_bind_vs_constants(void* user, const void* data, u32 bytes)
  {
      (void)user;
@@ -1487,7 +1488,7 @@
      if (!eng_stage_copy(data, bytes, &s_eng_pending.vs_cb_off)) bytes = 0;
      s_eng_pending.vs_cb_bytes = bytes;
  }
-@@ -2668,6 +2770,9 @@
+@@ -2668,6 +2771,9 @@
  static void eng_bind_ps_constants(void* user, const void* data, u32 bytes)
  {
      (void)user;
@@ -1497,7 +1498,7 @@
      if (!eng_stage_copy(data, bytes, &s_eng_pending.ps_cb_off)) bytes = 0;
      s_eng_pending.ps_cb_bytes = bytes;
  }
-@@ -2716,15 +2821,18 @@
+@@ -2716,15 +2822,18 @@
      (void)user;
      if (!vertex_count || !stride) return;
      if (s_eng_rec_count >= ENG_MAX_RECORDS) { s_eng_dropped++; return; }
@@ -1521,7 +1522,7 @@
      r->topology     = topo_to_metal(topology);
      r->vb_off       = vb_off;
      r->stride       = stride;
-@@ -2767,37 +2875,76 @@
+@@ -2767,37 +2876,76 @@
  
  /* ---- replay -------------------------------------------------------------- */
  
@@ -1622,7 +1623,7 @@
      }
      /* An indexed draw is really indexed here: the index buffer is what keeps a
       * strip's shared vertices from being fetched and uploaded per triangle.
-@@ -2807,11 +2954,12 @@
+@@ -2807,11 +2955,12 @@
          [enc drawIndexedPrimitives:r->topology
                          indexCount:r->index_count
                           indexType:MTLIndexTypeUInt32
@@ -1636,7 +1637,7 @@
  }
 
  /* Is this record aimed at exactly these colour attachments, in this order? */
-@@ -2826,10 +2974,163 @@
+@@ -2826,10 +2975,163 @@
   * clears immediately ahead of it folded into its load actions. A clear whose
   * targets the following draw does not share becomes a pass of its own, which
   * is what keeps a mid-frame clear ordered against the draws around it. */
@@ -1802,7 +1803,7 @@
          if (s_eng_rec[i].kind == ENG_REC_DEPTH_RESOLVE) {
              const EngRecord* r = &s_eng_rec[i++];
              id<MTLTexture> src = eng_obj(r->depth);
-@@ -2860,9 +3161,16 @@
+@@ -2860,9 +3162,16 @@
          u32 cd = 0, ds_flags = 0;
          float cdepth = 1.0f;
          u8 cstencil = 0;
@@ -1821,7 +1822,7 @@
              if (r->kind == ENG_REC_CLEAR_COLOR) {
                  u32 k = 0;
                  while (k < n_cc && cc_surf[k] != r->rt[0]) k++;
-@@ -2875,8 +3183,8 @@
+@@ -2875,8 +3184,8 @@
                  if (have_clear_ds && r->depth != cd) break;
                  cd = r->depth;
                  ds_flags |= r->clear_flags;
@@ -1832,7 +1833,7 @@
                  have_clear_ds = 1;
              }
              i++;
-@@ -2938,25 +3246,39 @@
+@@ -2938,25 +3247,39 @@
                  rp.colorAttachments[k].clearColor =
                      MTLClearColorMake(cc_rgba[cleared][0], cc_rgba[cleared][1],
                                        cc_rgba[cleared][2], cc_rgba[cleared][3]);
@@ -1875,7 +1876,7 @@
          if (!attach) {
              rp.renderTargetWidth  = [zbuf width];
              rp.renderTargetHeight = [zbuf height];
-@@ -2972,24 +3294,96 @@
+@@ -2972,24 +3295,96 @@
                     eng_record_targets_are(&s_eng_rec[i], rt, nrt)) i++;
              continue;
          }
@@ -1975,7 +1976,7 @@
      if (!s_eng_blit_pso || s_eng_blit_pso_fmt != [dst pixelFormat]) {
          MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
          pd.vertexFunction   = [s_eng_helper_lib newFunctionWithName:@"eng_fullscreen_vs"];
-@@ -3000,7 +3394,7 @@
+@@ -3000,7 +3395,7 @@
          if (!s_eng_blit_pso) {
              fprintf(stderr, "[rsx engine/metal] present pipeline failed: %s\n",
                      [[err localizedDescription] UTF8String]);
@@ -1984,7 +1985,7 @@
          }
          s_eng_blit_pso_fmt = [dst pixelFormat];
      }
-@@ -3009,57 +3403,91 @@
+@@ -3009,57 +3404,91 @@
      rp.colorAttachments[0].loadAction  = MTLLoadActionDontCare;
      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
      id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
@@ -2105,7 +2106,7 @@
              }];
              [cb commit];
          } else {
-@@ -3075,6 +3503,13 @@
+@@ -3075,6 +3504,13 @@
          s_eng_rec_count  = 0;
          s_eng_stage_used = 0;
          eng_collect_retired_objects();
@@ -2119,7 +2120,7 @@
      }
  }
 
-@@ -3190,8 +3625,14 @@
+@@ -3190,8 +3626,14 @@
  
          int rc;
  #if TARGET_OS_IPHONE
@@ -2136,7 +2137,7 @@
  #else
          rc = s_headless ? create_offscreen() : create_window(title);
  #endif
-@@ -3342,7 +3783,11 @@
+@@ -3342,7 +3784,11 @@
      /* Under the draw engine the frame belongs to it: a host that drives the
       * flip itself (the harness, the boot smoke title) calls here, and a title
       * whose FIFO carries 0xE944 presents through the engine's own sink. */
@@ -2149,7 +2150,7 @@
      /* Block only when MTL_MAX_INFLIGHT frames are already queued. */
      if (!s_headless) dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_FOREVER);
      @autoreleasepool {
-@@ -3421,7 +3866,7 @@
+@@ -3421,7 +3867,7 @@
          }
          if (enc) [enc endEncoding];
  
