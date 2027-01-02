@@ -7,6 +7,7 @@ struct ResultWrite {
     uint64_t until=0;
     void finish(unsigned outcome) {
         if (outcome==1 || outcome==3) saved|=outcome==1 ? 1u : 2u;
+        keepSaveVisible();
         busy=help=0;
         notice=outcome;
     }
@@ -25,6 +26,7 @@ constexpr const char* recordingNotices[]={"","Replay saved.","Could not save rep
 extern "C" void SevenEnterResults() {
     std::lock_guard lock(storage);
     recordingResult={};
+    replayDeadline=0;
 }
 extern "C" int SevenBeginRecording(unsigned kind) {
     std::lock_guard lock(storage);
@@ -34,6 +36,7 @@ extern "C" int SevenBeginRecording(unsigned kind) {
         recordingResult.finish(kind==1 ? 1 : 3);
         return 0;
     }
+    keepSaveVisible();
     recordingResult.busy=kind;
     recordingResult.notice=0;
     return 1;

@@ -170,7 +170,7 @@ if '#include "SevenPacket.h"' not in gcm.read_text():
     sdk_patch('stream.patch')
 
 ios=Path(__file__).resolve().parent
-for source in (ios/'SevenScanout.h',ios/'SevenMesh.h',ios/'SevenConstants.h',ios/'DisplayShader.inc',ios.parent/'shared/HudLayout.h',ios.parent/'shared/Display.h'):
+for source in (ios/'SevenScanout.h',ios/'SevenLights.h',ios/'SevenMesh.h',ios/'SevenConstants.h',ios/'SevenFragment.h',ios/'DisplayShader.inc',ios.parent/'shared/HudLayout.h',ios.parent/'shared/WideLayout.h',ios.parent/'shared/Display.h'):
     (video/source.name).write_bytes(source.read_bytes())
 if '#include "SevenScanout.h"' not in (video/'rsx_draw_engine.c').read_text():
     sdk_patch('metal.patch')
@@ -269,6 +269,8 @@ static void* spu_async_thread(void* p) {
 # Reuse available threads only for short, independent SPURS jobs.
 import jobs
 jobs.prepare(worker.parent)
+import runtime_cost
+runtime_cost.prepare(loader, worker.parent)
 
 # Match the name shown by the menu, user-info API, results and saved recordings.
 for name in ('User','ps3recomp_user'):

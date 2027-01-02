@@ -8,6 +8,7 @@ extern "C" {
 RR7Display SevenDisplay(void);
 void SevenOutput(unsigned w,unsigned h);
 unsigned SevenMenuPad(unsigned buttons);
+unsigned SevenTransitionFrame(int replay,int results);
 void SevenGraphicsInit(void);
 void SevenStoreGraphics(unsigned packed);
 void SevenLoadGraphics(unsigned packed);

@@ -41,7 +41,12 @@ uint64_t millis() {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
-bool active(uint64_t now) { return lastSeen && now-lastSeen < 380; }
+bool active(uint64_t now) {
+    // A synchronous write can span several UI ticks. Retain the current
+    // selection and drawing until its callback or the existing deadline.
+    return lastSeen && (now-lastSeen<380 ||
+        (showingSave && save.busy && !closing && now<=saveDeadline));
+}
 unsigned pack(rr7_graphics_config c) {
     return c.resolution | c.antialiasing<<8 | c.mipmaps<<9 | c.anisotropy<<10;
 }
@@ -69,15 +74,20 @@ extern "C" unsigned SevenOptionSound(unsigned label) {
     return label;
 }
 #include "ProfileText.inc"
+#include "MenuHandoff.inc"
 #include "ReplayPicker.inc"
 #include "OfflineMenus.inc"
 extern "C" void SevenOptionsManager(unsigned address) { optionsManager=address; }
 extern "C" void SevenSaveResult(int result) { manualResult=result; }
 #include "RecordingIO.inc"
 extern "C" int SevenApplyReset() {
-    bool older=regular(resetMarker);
     if (!applyReset()) return 0;
-    if (older) { SevenStoreName("Player"); SevenLoadName("Player"); }
+    // Defaults live outside GAME. Recover interrupted writes first, then
+    // forget the prior name if the player removed the profile files.
+    if (missing(profile) || (gameDirectory(profile) && missing(profile/"GAME"))) {
+        SevenStoreName("Player");
+        SevenLoadName("Player");
+    }
     return 1;
 }
 extern "C" void SevenLoadGraphics(unsigned value) { applied=pack(unpack(value)); }
@@ -93,6 +103,9 @@ extern "C" unsigned SevenMenuPad(unsigned held) {
     const auto now=millis();
     unsigned pressed=held & ~lastButtons;
     lastButtons=held;
+    if (!(held&confirm)) crossConsumed=false;
+    else if (now<replayDeadline) crossConsumed=true;
+    if (crossConsumed) { held&=~confirm; pressed&=~confirm; }
     if (pressed&(confirm|cancel)) lastCancel=(pressed&cancel)!=0;
     if (waitRelease) {
         waitRelease=!!(held&(confirm|cancel));
@@ -224,11 +237,13 @@ extern "C" bool SevenGraphicsDraw(ppu_context* ctx) {
     lastSeen=now;
     const bool issue=showingSave && save.issue;
     if (issue) {
+        keepSaveVisible();
         save.issue=false;
         manualResult=optionsManager ? 0 : -1;
         saveDeadline=now+10000;
     }
     if (showingSave && save.busy && (manualResult || now>saveDeadline)) {
+        keepSaveVisible();
         save.busy=false;
         save.status=manualResult>0 ? "Game data saved." : "Save could not be verified.";
         ++revision;

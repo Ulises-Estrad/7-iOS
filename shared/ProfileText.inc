@@ -43,10 +43,16 @@ static bool lookup_player_name(ppu_context* ctx)
    otherwise sends the placeholder through a different font for player names. */
 static bool lookup_ufra_invitation(ppu_context* ctx)
 {
-    constexpr uint32_t invitation_id = 8009008;
+    // Both the Single Event mail and the later Final State GP invitation
+    // have a local recipient. Other UFRA messages use 0xff9c for event
+    // and sponsor names, so they must retain the guest formatter.
+    constexpr uint32_t invitation_ids[] = {8009005, 8009008};
+    const auto id = uint32_t(ctx->gpr[4]);
+    unsigned slot = 0;
+    while (slot < std::size(invitation_ids) && invitation_ids[slot] != id) ++slot;
     constexpr uint16_t recipient = 0xff9c;
     static thread_local bool reading_stock = false;
-    if (uint32_t(ctx->gpr[4]) != invitation_id || reading_stock) return false;
+    if (slot == std::size(invitation_ids) || reading_stock) return false;
 
     reading_stock = true;
     const uint32_t original = uint32_t(call_guest(ctx, func_0013A6E4, uint32_t(ctx->gpr[3])));
@@ -74,8 +80,11 @@ static bool lookup_ufra_invitation(ppu_context* ctx)
     if (replacements != 1 || glyphs.size()<3 || glyphs.back() != 0) return false;
 
     static std::mutex mutex;
-    static uint32_t address = 0;
-    static std::vector<uint16_t> cached;
+    // The guest keeps pointers for the lifetime of each message.
+    static uint32_t addresses[std::size(invitation_ids)]{};
+    static std::vector<uint16_t> cache[std::size(invitation_ids)];
+    auto& address = addresses[slot];
+    auto& cached = cache[slot];
     std::lock_guard lock(mutex);
     if (!address) {
         address = uint32_t(call_guest(ctx, func_003FF7B4, 2*(2048+sizeof(name)+1)));

@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <os/log.h>
+#import <os/proc.h>
+#include <mach/mach.h>
 #include <stdatomic.h>
 #include <pthread.h>
 #include "SevenPacing.h"
@@ -25,6 +27,47 @@ void SevenLog(const char *format, ...) {
     va_end(args);
     os_log_info(OS_LOG_DEFAULT, "[RR7] %{public}s", buf);
     if (logFD >= 0) dprintf(logFD, "%7.3f  %s\n", CACurrentMediaTime() - began, buf);
+}
+
+extern void cellGcm_rsx_process_fifo(void);
+void SevenProcessFIFO(void) {
+    @autoreleasepool {
+        cellGcm_rsx_process_fifo();
+    }
+}
+
+// UIKit cannot release GPU resources still referenced by an open command
+// stream. Transfer the request to its owner and trim at the next frame.
+static atomic_uint urgentTrim;
+static void memorySample(const char *reason) {
+    task_vm_info_data_t vm = {0};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&vm,&count)!=KERN_SUCCESS ||
+        count < TASK_VM_INFO_REV1_COUNT) return;
+    if (logFD >= 0) dprintf(logFD,"%7.3f  memory %s footprintKB=%llu residentKB=%llu availableKB=%zu ticks=%u draws=%u\n",
+        CACurrentMediaTime()-began,reason,(unsigned long long)(vm.phys_footprint>>10),
+        (unsigned long long)(vm.resident_size>>10),os_proc_available_memory()>>10,
+        atomic_load(&ticks),atomic_load(&draws));
+}
+void SevenMemoryWarning(void) {
+    atomic_store(&urgentTrim,1);
+    memorySample("warning");
+}
+unsigned SevenTakeMemoryWarning(void) {
+    return atomic_load(&urgentTrim) && atomic_exchange(&urgentTrim,0);
+}
+static void sampleLater(unsigned i) {
+    if (i > 7200) return;
+    unsigned delay=i<10?1:i<600?5:30;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,delay*NSEC_PER_SEC),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        if (i<600) SevenLog("ticks=%u flips=%u presented=%u drawables=%u thermal=%ld",atomic_load(&ticks),
+                             cellGcm_flip_request_count(),ppu_boot_frames_presented(),atomic_load(&draws),
+                             (long)NSProcessInfo.processInfo.thermalState);
+        // Independent of the verbose boot log's message quota.
+        if (i>=600 || !(i%10)) memorySample("periodic");
+        sampleLater(i+delay);
+    });
 }
 
 void SevenTick(void) { atomic_fetch_add(&ticks, 1); }
@@ -116,7 +159,7 @@ void SevenBeginDiagnostics(void) {
                 }
                 close(reader);
             });
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 360 * NSEC_PER_SEC), queue, ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3600 * NSEC_PER_SEC), queue, ^{
                 dup2(saved, STDERR_FILENO);
                 close(saved);
             });
@@ -126,12 +169,5 @@ void SevenBeginDiagnostics(void) {
         }
         close(writer);
     }
-    for (int i = 1; i <= 600; i += i < 10 ? 1 : 5) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * NSEC_PER_SEC),
-                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            SevenLog("ticks=%u flips=%u presented=%u drawables=%u thermal=%ld", atomic_load(&ticks),
-                     cellGcm_flip_request_count(), ppu_boot_frames_presented(), atomic_load(&draws),
-                     (long)NSProcessInfo.processInfo.thermalState);
-        });
-    }
+    sampleLater(0);
 }

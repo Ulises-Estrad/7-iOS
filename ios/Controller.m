@@ -67,7 +67,20 @@ void SevenPollPads(PadHostState *states, int count) {
             s.analog_ly = axis(-g.leftThumbstick.yAxis.value);
             s.analog_rx = axis(g.rightThumbstick.xAxis.value);
             s.analog_ry = axis(-g.rightThumbstick.yAxis.value);
-            if (!i) s.buttons=SevenMenuPad(s.buttons);
+            if (!i) {
+                s.buttons=SevenMenuPad(s.buttons);
+                // Movie scripts read both channels. Masking the button word
+                // alone lets a consumed press leak into the next screen.
+#define SYNC(key,member) s.member=(s.buttons&CELL_PAD_CTRL_##key) ? 255 : 0
+                SYNC(CROSS,press_cross); SYNC(CIRCLE,press_circle);
+                SYNC(TRIANGLE,press_triangle); SYNC(SQUARE,press_square);
+                SYNC(UP,press_up); SYNC(DOWN,press_down);
+                SYNC(LEFT,press_left); SYNC(RIGHT,press_right);
+                SYNC(L1,press_l1); SYNC(R1,press_r1);
+#undef SYNC
+                if (!(s.buttons&CELL_PAD_CTRL_L2)) s.trigger_l2=0;
+                if (!(s.buttons&CELL_PAD_CTRL_R2)) s.trigger_r2=0;
+            }
             states[i] = s;
         }
     }

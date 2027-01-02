@@ -6,7 +6,7 @@
     assert(fs::create_directory(tmp));
     fs::current_path(tmp);
 #ifdef _WIN32
-    assert(VirtualAlloc(vm_base+0x10000,0x40000,MEM_COMMIT,PAGE_READWRITE));
+    assert(VirtualAlloc(vm_base+0x10000,0x50000,MEM_COMMIT,PAGE_READWRITE));
 #endif
     auto openAV=[&]{
         movieNamed(16);
@@ -16,6 +16,8 @@
         push(0x2a60,6); push(0x7ec0,9);
         SevenMenuPad(0);
     };
+    SevenLoadName("Prior driver");
+    assert(SevenApplyReset() && !strcmp(localName,"Player"));
     openAV();
     assert(SevenGraphicsHelpKey(6005016)==avKey && !SevenTakeReplay());
     assert(!SevenGraphicsDraw(&ctx) && !SevenGraphicsRevision());
@@ -31,7 +33,9 @@
     fs::rename(profile,priorProfile);
     fs::create_directory(nextProfile);
     std::ofstream(nextProfile/"GAME")<<"incomplete";
-    assert(applyReset() && !fs::exists(priorProfile) && !fs::exists(nextProfile));
+    SevenLoadName("Driver");
+    assert(SevenApplyReset() && !fs::exists(priorProfile) && !fs::exists(nextProfile));
+    assert(!strcmp(localName,"Driver"));
     assert(seven_test_io(0,1,77,0)==0);
     for (int fault : {1,2,3}) {
         SevenEnterResults();
@@ -112,19 +116,52 @@
     tap(down);tap(confirm);tap(left);tap(cancel);
     assert(regular(profile/"GAME") && !progressDeleted);
     tap(confirm); tap(left); tap(confirm);
-    assert(progressDeleted && !fs::exists(profile));
+    assert(progressDeleted && !fs::exists(profile) && !strcmp(localName,"Player"));
     assert(seven_test_io(0,0,88,0)==0 && manualResult==-1 && !fs::exists(profile));
     assert(recordings(false).size()==2 && recordings(true).size()==2);
     progressDeleted=false; // next launch
     assert(applyReset() && !fs::exists(profile));
     assert(!seven_test_io(0,0,25,0) && !seven_test_io(0,1,25,0));
     std::ofstream(resetMarker)<<"reset\n";
-    assert(applyReset() && !fs::exists(resetMarker) && !fs::exists(profile));
+    SevenLoadName("Old driver");
+    assert(SevenApplyReset() && !fs::exists(resetMarker) && !fs::exists(profile));
+    assert(!strcmp(localName,"Player"));
     assert(!seven_test_io(0,0,26,0) && applyReset() && regular(profile/"GAME"));
     for (auto entry:recordings(true)) assert(deleteRecording(entry,true));
     for (auto entry:recordings(false)) assert(deleteRecording(entry,false));
     assert(recordings(true).empty() && recordings(false).empty());
     assert(regular(profile/"GAME"));
+    // Exercise real transfer sizes, embedded zeroes and changing file
+    // lengths. Only the test process gets a synthetic profile and replay.
+    std::vector<uint8_t> binary(100000);
+    for (size_t n=0;n<binary.size();++n) binary[n]=uint8_t(n*31u+(n>>9));
+    assert(!seven_test_payload(0,0,0,binary.data(),binary.size(),nullptr));
+    assert(!seven_test_payload(0,1,0,binary.data(),binary.size(),nullptr));
+    auto roundTrip=[&](int kind,const std::vector<uint8_t>& bytes,const char* detail) {
+        const bool ghost=kind==2;
+        assert(recordings(ghost).empty());
+        SevenEnterResults();
+        assert(SevenBeginRecording(kind) && !SevenBeginRecording(kind));
+        assert(!seven_test_payload(kind,0,0,bytes.data(),bytes.size(),detail));
+        assert(!SevenBeginRecording(kind));
+        const auto files=recordings(ghost);
+        assert(files.size()==1 && files.front().bytes==bytes.size());
+        if (!ghost) {
+            openAV();
+            assert(SevenGraphicsDraw(&ctx) && save.files==files);
+            tap(confirm);
+            assert(SevenTakeReplay() && !SevenTakeReplay());
+        }
+        assert(!seven_test_payload(kind,1,0,bytes.data(),bytes.size(),detail));
+        if (!ghost) { SevenReplayTransition(1); SevenReplayPlaying(); }
+        assert(deleteRecording(files.front(),ghost) && recordings(ghost).empty());
+    };
+    binary.resize(5951);
+    roundTrip(1,binary,"3:05.954\nCAT. 4 FIERA\nLaketop Parkway\nDriver");
+    binary.resize(8753,0x55);
+    roundTrip(2,binary,"9:43.948 / Single Time Attack\nCAT. 4 FIERA\nIndustrial Drive\nDriver");
+    assert(!seven_test_io(0,0,26,0));
+
     for (unsigned kind : {1u,2u}) {
         const bool ghost=kind==2;
         for (unsigned i=0;i<100;i++) {

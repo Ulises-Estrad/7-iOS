@@ -91,6 +91,32 @@ static inline unsigned seven_pass(unsigned offset, unsigned w, unsigned h, int d
     return display && ((w==1280 && h==720) || (w==1920 && h==1080)) ? RR7_DISPLAY : RR7_OTHER;
 }
 
+// In a boost frame the scene moves to the other back buffer, the radial
+// mesh reads that scene into 0x10000, then the normal composite returns
+// to the display. Reuse one scaled scratch attachment across both banks.
+// Keep 0 as a valid address. The reflection and bloom passes share it.
+typedef struct { unsigned active, offset, width, height; } SevenBorrow;
+static inline int seven_bank_address(unsigned offset) {
+    return offset==0 || offset==0x880000u;
+}
+static inline int seven_race_bank(SevenBorrow *b,int display,unsigned addr,
+        unsigned w,unsigned h,int depth,int menu,int composite,unsigned fragment) {
+    if (!display || menu || composite || !seven_bank_address(addr) ||
+        !rr7_world(0x10000u,w,h)) return 0;
+    // Depth clears and depth-tested geometry identify the start of this
+    // scene. Keep its subsequent translucent draws on the same target.
+    // 2b01 is the light reduction pass. It uses display scratch pixels.
+    if (fragment==0x043e2b01u) return 0;
+    if (depth) *b=(SevenBorrow){1,addr,w,h};
+    return b->active && addr==b->offset && w==b->width && h==b->height;
+}
+static inline int seven_boost_image(const SevenBorrow *b,unsigned target,
+        unsigned w,unsigned h,unsigned fp,unsigned src,unsigned tw,unsigned th) {
+    return b->active && rr7_world(target,w,h) && b->offset==src &&
+           b->width==tw && b->height==th && tw==w && th==h &&
+           (fp==0x043e4a81u || fp==0x043e3e81u || fp==0x043e3901u);
+}
+
 // The guest downsamples the current world, then blurs in-place at a
 // scanout address. The second pass needs both the old pixels to read and
 // a different attachment to write. The following pass consumes that result.
@@ -199,6 +225,13 @@ static inline void seven_world_projection(float xf[8], RR7Display d, unsigned w,
     float ratio=((float)w*d.height)/((float)h*d.width);
     if (ratio<1.f) xf[0]*=ratio;
     else xf[1]/=ratio;
+}
+
+// Seaside's tunnel shade is a radial fan in screen coordinates. Its
+// outer ring includes the corners at 16:9. Projecting it a second time
+// puts the darkest part of that ring inside the phone's field of view.
+static inline int seven_screen_shade(unsigned vs,unsigned fp,unsigned count) {
+    return vs==0x95476309u && fp==0x043e4081u && count==96u;
 }
 
 // The Windows shader lets fully opaque foliage survive interpolation

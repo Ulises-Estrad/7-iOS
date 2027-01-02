@@ -115,6 +115,11 @@ s = replace_once(s, 'next_tick += 16;', 'next_tick = seven_next_tick(next_tick,&
 s = replace_once(s, '(long long)(now - next_tick) >= 0 && fired < 240', 'now >= next_tick && fired < 3')
 s = replace_once(s, 'fired >= 240) next_tick = now;',
                  'fired >= 3 && next_tick <= now) next_tick = seven_next_tick(now,&phase);')
+# The clock is a permanent native thread. Metal allocates autoreleased
+# descriptors and compiler temporaries while decoding, before the per-submit pool.
+if s.count("cellGcm_rsx_process_fifo();") != 2:
+    raise ValueError("clock drain sites changed")
+s = s.replace("cellGcm_rsx_process_fifo();", "SevenProcessFIFO();")
 Path('boot.cpp').write_text("""#include <sys/mman.h>
 #include <atomic>
 extern "C" void SevenLog(const char *, ...);
@@ -123,6 +128,7 @@ extern "C" void SevenTick(void);
 #include "SevenClock.h"
 extern "C" uint64_t SevenWaitPut(uint64_t);
 extern "C" void ppu_gcm_pump(void);
+extern "C" void SevenProcessFIFO(void);
 extern "C" void cellGame_init_from_paramsfo(const char *);
 """ + s)
 
@@ -361,11 +367,34 @@ hook(8, 'extern "C" void SevenLog(const char*, ...);', [
         }
         }''')])
 
+# CPamfDemuxer::Stop posts 0x198 and signals 0x13c without owning
+# mutex 0x138. Stop can run after the reader checked the flag but before
+# it registered its wait. Keep the reader's normal lock, predicate loops,
+# stream cleanup and join. Only those three waits recheck after one tick.
+path=Path('ppu/ppu_recomp.cpp_006.cpp')
+text=path.read_bytes().decode('latin1').replace('\r','')
+start=text.index('void func_002D2560(ppu_context* ctx) {')
+end=text.index('\n}',start)
+reader=text[start:end]
+wait='''ctx->gpr[3] = vm_read32(ctx->gpr[31] + 0x13C);
+        ctx->gpr[4] = (int64_t)(int32_t)(0);
+        ctx->gpr[11] = (int64_t)(int32_t)(0x6B);
+        lv2_syscall(ctx);'''
+if (reader.count(wait)!=3 or
+    reader[reader.index('loc_002D2C20:'):reader.index('loc_002D2C50:')].count(wait)!=1 or
+    reader[reader.index('loc_002D2C78:'):reader.index('loc_002D2CB4:')].count(wait)!=2):
+    raise ValueError('unexpected PAMF reader wait sequence')
+bounded=wait.replace('(int32_t)(0);','(int32_t)(16667);')
+path.write_bytes((text[:start]+reader.replace(wait,bounded)+text[end:]).encode('latin1'))
+
 # Match the Windows result dispatch. There is one reservation per type per
 # race. Failed writes release the reservation, even when the list is full.
 hook(0, '''extern "C" void SevenEnterResults();
+extern "C" void SevenWatchResult();
 extern "C" int SevenBeginRecording(unsigned);''', [
     ('void func_0003FD6C(ppu_context* ctx) {','SevenEnterResults();'),
+    ('void func_00044DB0(ppu_context* ctx) {',
+     'if ((uint32_t)ctx->gpr[4]==0 && (uint32_t)ctx->gpr[5]==2) SevenWatchResult();'),
     ('loc_00045218:', 'if (!SevenBeginRecording(2)) goto loc_00044E7C;'),
 ])
 first=Path('ppu/ppu_recomp.cpp_000.cpp')

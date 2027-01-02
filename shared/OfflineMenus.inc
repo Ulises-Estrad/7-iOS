@@ -303,14 +303,18 @@ void save_recordings_from_results(uint32_t resource, std::initializer_list<uint3
 void compact_time_attack_results(uint32_t resource)
 {
     if (vm_read32(resource+0x54) != 0xa2c00 || vm_read32(resource+0x58) != 0x80a) return;
-    if (vm_read32(resource+0x71b30) == 0x47) {
-        // Each of the three GTA modes now uses the existing five-row initializer.
-        // RSGP's two six-row variants still fall through to their own initializer.
+    // The stock OR chain is DUP, IF(next test's DUP), POP. A successful
+    // equality leaves one true on the stack. Consume it at NOT / IF in
+    // the preceding five-row case. Landing one word later would branch
+    // back into the same comparison forever. Preserve every miss so both
+    // Grand Prix cases still reach the six-row menu, including Menu.
+    constexpr uint32_t five = 0x71ad8;
+    if (vm_read32(resource+five)==0x13 && vm_read32(resource+five+4)==0x32 &&
+        vm_read32(resource+five+8)==0x24) {
         for (uint32_t branch : {0x71b30u, 0x71b68u, 0x71ba0u}) {
-            vm_write32(resource+branch, 0x32);
-            vm_write32(resource+branch+4, 8);
-            vm_write32(resource+branch+8, 0x2f);
-            vm_write32(resource+branch+12, 0x71ae4u - (branch+16));
+            if (vm_read32(resource+branch)==0x47 && vm_read32(resource+branch+4)==0x32 &&
+                vm_read32(resource+branch+12)==0x17)
+                replace_word(resource, branch+8, 0x2c, five-(branch+12));
         }
     }
     remap_time_attack_result_actions(resource, {0x546c, 0x1ae50, 0x30054, 0x4a8f8, 0x5fc2c, 0x776dc});

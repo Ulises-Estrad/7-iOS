@@ -6,7 +6,7 @@ int main() {
     static_assert(sizeof(SevenExposure)==32);
     SevenExposure state{};
     auto frame=[&](float mean,float dark=0,float light=0) {
-        seven_filter(state,mean,dark,light);
+        seven_filter(state,mean,dark,light,0,0);
         return !state.held;
     };
     // Boot to a dark screen, then recover on the first useful frame.
@@ -45,5 +45,21 @@ int main() {
     assert(!frame(1,0,1));
     assert(frame(1,0,1));
     assert(state.accepted==1);
+    assert(frame(.32f));
+    assert(seven_dim(.32f,.22f)==1 && seven_dim(.2f,.21f)==0 && seven_dim(.05f,.7f)<0);
+    for (unsigned i=0;i<7;++i) {
+        seven_filter(state,.21f,.02f,0,1,1);
+        assert(state.held && state.accepted==.32f);
+    }
+    seven_filter(state,.21f,.02f,0,1,.31f);
+    assert(!state.held); // moving camera behind a steady scoreboard
+    for (unsigned i=0;i<9;++i) {
+        seven_filter(state,0,1.f,0,2,0);
+        assert(state.held && state.accepted==.21f);
+    }
+    seven_filter(state,.38f,0,0,2,0);
+    assert(!state.held && state.accepted==.38f);
+    assert(frame(.17f,.1f)); // normal lighting and fades unaffected
+    puts("PASS bounded result and save transitions");
     puts("PASS Metal exposure recovery, alternating HUD-only frames, white blanks and normal cuts");
 }

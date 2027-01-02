@@ -39,10 +39,10 @@ static inline int rr7_screen_fade(const RR7Sprite *dr)
         b.bottom<-.98f && b.top>.98f;
 }
 
-static inline rr7_hud_range rr7_find_hud_range(const RR7Sprite *draws, unsigned limit, unsigned width_px, unsigned height_px)
+// Presentation and replay input also need the scene identity on a 16:9 screen.
+static inline rr7_hud_range rr7_classify_hud(const RR7Sprite *draws, unsigned limit)
 {
-    rr7_hud_range range={0};
-    if ((uint64_t)width_px*720u==(uint64_t)height_px*1280u) return range;
+    rr7_hud_range range={RR7_HUD_NONE};
     /* A settings screen also uses the SWG shader. Recognize only the sprite
        pass that follows the final world composite and its native HUD shapes. */
     for (unsigned i=limit;i>0;--i) {
@@ -129,6 +129,15 @@ static inline rr7_hud_range rr7_find_hud_range(const RR7Sprite *draws, unsigned 
         return range;
     }
     return range;
+}
+
+static inline rr7_hud_range rr7_find_hud_range(const RR7Sprite *draws, unsigned limit, unsigned width_px, unsigned height_px)
+{
+    if ((uint64_t)width_px*720u==(uint64_t)height_px*1280u) {
+        rr7_hud_range unchanged={RR7_HUD_NONE};
+        return unchanged;
+    }
+    return rr7_classify_hud(draws,limit);
 }
 
 /* Extend both ends of a single ribbon while its caps and text keep their native scale. */

@@ -38,6 +38,8 @@ clang++ -std=c++20 -O2 -I../windows/host ../ios/test_atrac_source.cpp -o test_at
 ./test_atrac_source test_atrac_source.tmp
 clang -O2 -I../shared ../ios/test_scanout.c -o test_scanout
 ./test_scanout
+clang -O2 -I../shared ../ios/test_page.c -o test_page
+./test_page
 clang -O2 ../ios/test_disc.c -o test_disc
 ./test_disc
 clang++ -std=c++20 -O2 -ffp-contract=off ../ios/test_replay_math.cpp -o test_replay_math
@@ -52,12 +54,16 @@ clang -O2 -pthread -Isdk/include -Isdk/runtime/spu ../ios/test_mfc.c -o test_mfc
 python3 ../ios/check_metal.py
 clang++ -std=c++20 -O2 -I. ../ios/test_exposure.cpp -o test_exposure
 ./test_exposure
+clang++ -std=c++20 -O2 -I. -I../shared ../ios/test_lights.cpp -o test_lights
+./test_lights
 clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_vertices.c sdk/libs/video/rsx_vertex_compact.c sdk/libs/video/rsx_dispatch.c -o test_vertices
 ./test_vertices
 clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_mesh.c sdk/libs/video/rsx_dispatch.c -o test_mesh
 ./test_mesh
 clang -O2 ../ios/test_constants.c -o test_constants
 ./test_constants
+clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_fragment.c sdk/libs/video/rsx_fp_decompiler.c -o test_fragment
+./test_fragment
 clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_packet.c sdk/libs/video/rsx_dispatch.c -o test_packet
 ./test_packet
 clang -O2 -Isdk/include -Isdk/libs/video ../ios/test_planes.c sdk/libs/video/rsx_texture_layout.c -o test_planes
@@ -67,6 +73,8 @@ clang -O1 -Isdk/include -Isdk/runtime/syscalls -Isdk/runtime/platform -Isdk/runt
 clang -O1 -Isdk/include -Isdk/libs/video ../ios/test_video.c -o test_video
 ./test_video
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -I. -fobjc-arc -fsyntax-only ../ios/Controller.m ../ios/Diagnostics.m
+clang++ -std=c++20 -O2 -I. ../ios/test_guest_access.cpp -o test_guest_access
+./test_guest_access
 python3 ../ios/guest.py
 clang -O2 -ffp-contract=off -fwrapv -I../ios -Isdk/include -Isdk/runtime/spu test_mixer_generated.c -o test_mixer
 ./test_mixer

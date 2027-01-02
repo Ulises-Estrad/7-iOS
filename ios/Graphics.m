@@ -42,7 +42,8 @@ void SevenGraphicsTick(void) {
     [CATransaction setDisableActions:YES];
     RR7Rect view=rr7_view((unsigned)previous.width,(unsigned)previous.height,1);
     CGFloat scale=layer.contentsScale;
-    page.frame=CGRectMake(view.x/scale,view.y/scale,view.w/scale,view.h/scale);
+    // The custom page sits inside the left Options frame.
+    page.frame=CGRectMake(0,0,view.w/scale,view.h/scale);
     page.contents=(__bridge id)image;
     [CATransaction commit];
     CGImageRelease(image);

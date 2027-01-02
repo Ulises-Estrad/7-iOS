@@ -24,6 +24,7 @@ static void check_av(unsigned w,unsigned h) {
     a[3]=quad(2048,2048,.9646f,1.0008f,-.8826f,-.7931f);
     a[4]=quad(512,32,-.7837f,.8257f,.7778f,.8889f);
     rr7_hud_range av=rr7_find_hud_range(a,5,w,h);
+    assert(rr7_classify_hud(a,5).kind==RR7_HUD_AV);
     assert(av.kind==RR7_HUD_AV && av.first==1 && av.end==5);
     for (unsigned t=0;t<=20;t++) {
         float shift=.01f*t;
@@ -226,7 +227,33 @@ static void check_shadows(void) {
     }
 }
 
+static void check_nitrous(void) {
+    // On Industrial Drive the normal offscreen world switches to a display
+    // bank before the boost mesh. Either bank, including zero, is legal.
+    for (unsigned bank=0;bank<2;bank++) for (unsigned high=0;high<2;high++) {
+        const unsigned off=bank ? 0x880000u : 0, w=high ? 1920 : 1280, h=high ? 1080 : 720;
+        SevenBorrow b={0};
+        assert(!seven_race_bank(&b,1,off,w,h,0,0,0,0));
+        assert(!seven_race_bank(&b,1,off,w,h,1,1,0,0));
+        assert(!seven_race_bank(&b,1,off,w,h,1,0,1,0));
+        assert(!seven_race_bank(&b,1,off,256,128,1,0,0,0));
+        assert(!seven_race_bank(&b,1,off,w,h,1,0,0,0x43e2b01));
+        assert(!b.active && seven_race_bank(&b,1,off,w,h,1,0,0,0));
+        for (int j=0;j<595;j++) assert(seven_race_bank(&b,1,off,w,h,0,0,0,0));
+        assert(!seven_race_bank(&b,1,off^0x880000u,w,h,0,0,0,0));
+        const unsigned mesh[]={0x43e4a81,0x43e3e81,0x43e3901};
+        for (int i=0;i<3;++i) {
+            assert(seven_boost_image(&b,0x10000,w,h,mesh[i],off,w,h));
+            assert(!seven_boost_image(&b,0x10000,w,h,mesh[i],off^0x880000u,w,h));
+            assert(!seven_boost_image(&b,0x10000,w,h,mesh[i],off,w/2,h/2));
+        }
+        assert(!seven_boost_image(&b,0x10000,w,h,0x43e2b01,off,w,h));
+        b=(SevenBorrow){0};
+        assert(!seven_boost_image(&b,0x10000,w,h,mesh[0],off,w,h));
+    }
+}
 int main(void) {
+    check_nitrous();
     check_foliage();
     check_shadows();
     check_reflection();

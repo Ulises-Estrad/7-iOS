@@ -53,6 +53,12 @@ CAMetalLayer *SevenLayer(void) { return surface; }
     SevenGraphicsInit();
     return YES;
 }
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)app {
+    SevenMemoryWarning();
+}
+- (void)applicationWillTerminate:(UIApplication *)app {
+    SevenLog("iOS will terminate");
+}
 - (void)applicationDidBecomeActive:(UIApplication *)app {
     if (self.ready) return;
     self.ready = YES;
